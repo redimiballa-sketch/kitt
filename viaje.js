@@ -30,8 +30,10 @@ function onPosition(pos) {
     reverseGeocode(lat, lon);
   }
   if (typeof onNavPosition === 'function') onNavPosition();
-  // Clima: cada 15 minutos
-  if (Date.now() - weatherTime > 15 * 60000) loadWeather(lat, lon);
+  // Guardar la última ubicación (sirve para el clima aunque luego se pierda el GPS)
+  try { localStorage.setItem('kitt_last_pos', JSON.stringify({ lat, lon, time: Date.now() })); } catch (e) {}
+  // Clima: si cambió mucho de lugar (>5 km) o los datos tienen más de 15 minutos
+  refreshWeatherIfNeeded(15);
 }
 
 function updateGpsLabel() {
@@ -69,28 +71,85 @@ const WEATHER_CODES = {
   81: "con chubascos", 82: "con chubascos fuertes", 95: "con tormenta", 96: "con tormenta y granizo", 99: "con tormenta fuerte"
 };
 
-async function loadWeather(lat, lon) {
-  weatherTime = Date.now();
+// Riobamba como ubicación por defecto si nunca hubo GPS
+const DEFAULT_POS = { lat: -1.6636, lon: -78.6546 };
+let weatherFor = null;         // { lat, lon, fuente } de los datos de clima actuales
+let weatherLoading = null;
+
+function weatherPos() {
+  if (gps && Date.now() - gps.time < 10 * 60000) return { lat: gps.lat, lon: gps.lon, fuente: 'GPS' };
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,weather_code,precipitation` +
-      `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` +
-      `&timezone=auto&forecast_days=2`;
-    weather = await (await fetch(url)).json();
-  } catch (e) { console.warn("No se pudo obtener el clima:", e); }
+    const last = JSON.parse(localStorage.getItem('kitt_last_pos'));
+    if (last && last.lat) return { lat: last.lat, lon: last.lon, fuente: 'última ubicación conocida' };
+  } catch (e) {}
+  return { ...DEFAULT_POS, fuente: 'Riobamba (ubicación aproximada, sin GPS)' };
+}
+
+async function refreshWeatherIfNeeded(maxAgeMin = 15) {
+  const pos = weatherPos();
+  const lejos = weatherFor ? distanceKm(weatherFor.lat, weatherFor.lon, pos.lat, pos.lon) > 5 : true;
+  if (weather && !lejos && Date.now() - weatherTime < maxAgeMin * 60000) return;
+  if (weatherLoading) return weatherLoading;
+  weatherLoading = loadWeather(pos).finally(() => { weatherLoading = null; });
+  return weatherLoading;
+}
+
+async function loadWeather(pos) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}` +
+    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation,wind_speed_10m,is_day` +
+    `&hourly=precipitation_probability,weather_code,temperature_2m&forecast_hours=6` +
+    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` +
+    `&timezone=America%2FGuayaquil&forecast_days=2`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal });
+    const data = await r.json();
+    if (!r.ok || !data.current) throw new Error(data.reason || 'respuesta sin datos');
+    weather = data;
+    weatherTime = Date.now();       // solo cuenta como actualizado si funcionó
+    weatherFor = pos;
+    updateClockLabel();
+  } catch (e) {
+    console.warn("No se pudo obtener el clima:", e.message || e);
+  } finally { clearTimeout(t); }
 }
 
 function weatherText() {
   if (!weather?.current) return "";
-  const c = weather.current, d = weather.daily;
-  const hoy = `Ahora: ${Math.round(c.temperature_2m)}°C, ${WEATHER_CODES[c.weather_code] || "estado desconocido"}.` +
-    ` Hoy: mínima ${Math.round(d.temperature_2m_min[0])}°C, máxima ${Math.round(d.temperature_2m_max[0])}°C,` +
-    ` probabilidad de lluvia ${d.precipitation_probability_max[0]}%.`;
-  const manana = d.time.length > 1
-    ? ` Mañana: ${WEATHER_CODES[d.weather_code[1]] || ""}, ${Math.round(d.temperature_2m_min[1])}-${Math.round(d.temperature_2m_max[1])}°C, lluvia ${d.precipitation_probability_max[1]}%.`
-    : "";
-  return hoy + manana;
+  const c = weather.current, d = weather.daily, h = weather.hourly;
+  const estado = WEATHER_CODES[c.weather_code] || "estado desconocido";
+  let txt = `Ahora: ${Math.round(c.temperature_2m)}°C (sensación ${Math.round(c.apparent_temperature)}°C), ${estado}, ` +
+    `humedad ${c.relative_humidity_2m}%, viento ${Math.round(c.wind_speed_10m)} km/h` +
+    (c.precipitation > 0 ? `, está lloviendo (${c.precipitation} mm)` : '') + '.';
+  if (h?.time?.length) {
+    let maxP = -1, horaP = '';
+    h.precipitation_probability.forEach((p, i) => { if (p > maxP) { maxP = p; horaP = h.time[i].slice(11, 16); } });
+    txt += maxP >= 40
+      ? ` Próximas 6 horas: probabilidad de lluvia de hasta ${maxP}% alrededor de las ${horaP}.`
+      : ` Próximas 6 horas: poca probabilidad de lluvia (máximo ${maxP}%).`;
+  }
+  txt += ` Hoy: mínima ${Math.round(d.temperature_2m_min[0])}°C, máxima ${Math.round(d.temperature_2m_max[0])}°C, lluvia ${d.precipitation_probability_max[0]}%.`;
+  if (d.time.length > 1)
+    txt += ` Mañana: ${WEATHER_CODES[d.weather_code[1]] || ""}, ${Math.round(d.temperature_2m_min[1])} a ${Math.round(d.temperature_2m_max[1])}°C, lluvia ${d.precipitation_probability_max[1]}%.`;
+  const min = Math.round((Date.now() - weatherTime) / 60000);
+  txt += ` (Datos de ${weatherFor?.fuente || 'la zona'}, actualizados hace ${min} min.)`;
+  return txt;
 }
+
+// ---------- Reloj y clima en pantalla ----------
+const WEATHER_ICON = c => c === 0 || c === 1 ? '☀' : c === 2 ? '⛅' : c === 3 ? '☁' : c >= 45 && c <= 48 ? '🌫' : c >= 95 ? '⛈' : c >= 51 ? '🌧' : '';
+function updateClockLabel() {
+  const el = document.getElementById('clock-info');
+  if (!el) return;
+  const hora = typeof horaCorta === 'function' ? horaCorta() : new Date().toTimeString().slice(0, 5);
+  const temp = weather?.current ? ` · ${Math.round(weather.current.temperature_2m)}°C ${WEATHER_ICON(weather.current.weather_code)}` : '';
+  el.innerText = hora + temp;
+}
+setInterval(updateClockLabel, 10000);
+setInterval(() => refreshWeatherIfNeeded(15), 60000);   // revisa cada minuto; descarga cada 15 min
+updateClockLabel();
+refreshWeatherIfNeeded(15);
 
 // ---------- Información para el cerebro de KITT ----------
 function travelInfo() {
@@ -102,7 +161,8 @@ function travelInfo() {
     partes.push("UBICACIÓN: el GPS no está disponible ahora.");
   }
   const clima = weatherText();
-  if (clima) partes.push("CLIMA EN LA UBICACIÓN ACTUAL: " + clima);
+  if (clima) partes.push("CLIMA REAL (Open-Meteo). Si David pregunta por el clima, usa SOLO estos datos y dilo en una o dos frases: " + clima);
+  else partes.push("CLIMA: no hay datos en este momento. Si David pregunta por el clima, dile que no pudiste obtenerlo; NO inventes temperaturas ni pronósticos.");
   if (nav) partes.push(`NAVEGACIÓN ACTIVA hacia ${nav.destName}: faltan aprox. ${nav.remainingKm.toFixed(1)} km.`);
   if (music) partes.push(`MÚSICA SONANDO AHORA: ${music.query}.`);
 
@@ -110,7 +170,10 @@ function travelInfo() {
 - Ir a un lugar / ruta / navegar: [ACCION:NAVEGAR|destino] (pon el destino con ciudad, ej. "Parque Sesquicentenario, Riobamba"). El mapa se muestra dentro de ti y das las indicaciones por voz.
 - Si pide específicamente Waze: [ACCION:WAZE|destino]
 - Cancelar o terminar la ruta: [ACCION:CANCELAR_RUTA|-]
+- Achicar / quitar / cerrar el mapa pero seguir con la ruta: [ACCION:OCULTAR_MAPA|-]
+- Volver a mostrar el mapa: [ACCION:MOSTRAR_MAPA|-]
 - Poner música / una canción / un artista / una radio: [ACCION:MUSICA|lo que quiere escuchar]
+- Si pide música EN SPOTIFY (dice "Spotify"): [ACCION:SPOTIFY|canción, artista o playlist]. Dile que toque el botón verde para abrir Spotify.
 - Detener o quitar la música: [ACCION:PARAR_MUSICA|-]
 - Llamar a alguien: [ACCION:LLAMAR|número] solo si conoces el número (por la memoria o porque David lo dijo); si no lo conoces, pídeselo.
 Usa como máximo una acción por respuesta. No menciones la etiqueta en tu respuesta.`);
@@ -128,8 +191,17 @@ function handleActions(reply) {
   switch (tipo) {
     case 'NAVEGAR':       startNavigation(valor); break;
     case 'CANCELAR_RUTA': stopNavigation(); break;
+    case 'OCULTAR_MAPA':  if (nav) toggleNavMini(true); else stopNavigation(true); break;
+    case 'MOSTRAR_MAPA':  if (nav) { toggleNavMini(false); scheduleNavAutoMini(); } break;
     case 'MUSICA':        playMusic(valor); break;
     case 'PARAR_MUSICA':  stopMusic(); break;
+    case 'SPOTIFY': {
+      // Abre Spotify con la búsqueda (en el celular abre la app; en la PC, Spotify web).
+      // Los navegadores no dejan abrir otra app sin un toque: por eso el botón verde.
+      if (typeof stopMusic === 'function' && music) stopMusic();
+      showActionButton({ url: `https://open.spotify.com/search/${encodeURIComponent(valor)}`, label: `SPOTIFY: ${valor}` });
+      break;
+    }
     case 'WAZE':   showActionButton({ url: `https://waze.com/ul?q=${encodeURIComponent(valor)}&navigate=yes`, label: `WAZE: ${valor}` }); break;
     case 'LLAMAR': showActionButton({ url: `tel:${valor.replace(/[^\d+]/g, '')}`, label: `LLAMAR: ${valor}` }); break;
   }
@@ -187,16 +259,22 @@ let navMap = null, navRouteLayer = null, navMeMarker = null, navDestMarker = nul
 
 function loadLeaflet() {
   if (window.L) return Promise.resolve();
-  return new Promise((ok, fail) => {
+  // Esperar a que carguen el JS Y el CSS: sin el CSS, el mapa se desparrama por toda la pantalla
+  const cssReady = new Promise(ok => {
     const css = document.createElement('link');
     css.rel = 'stylesheet';
     css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+    css.onload = ok; css.onerror = ok;
+    setTimeout(ok, 5000);
     document.head.appendChild(css);
+  });
+  const jsReady = new Promise((ok, fail) => {
     const s = document.createElement('script');
     s.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
     s.onload = ok; s.onerror = fail;
     document.head.appendChild(s);
   });
+  return Promise.all([cssReady, jsReady]);
 }
 
 async function geocodeDestination(q) {
@@ -254,6 +332,7 @@ async function computeRoute(first) {
   navRouteLayer = L.polyline(nav.coords, { color: '#ff2a2a', weight: 6, opacity: 0.9 }).addTo(navMap);
   drawDestinationOnly();
   navMap.fitBounds(navRouteLayer.getBounds(), { padding: [30, 30] });
+  if (first) scheduleNavAutoMini();
   updateNavInfo(route.duration);
 
   const min = Math.max(1, Math.round(route.duration / 60));
@@ -261,6 +340,7 @@ async function computeRoute(first) {
     const primera = nav.steps[1] ? " " + stepText(nav.steps[1]) : "";
     announce(`Ruta trazada, David: ${nav.remainingKm.toFixed(1)} kilómetros, unos ${min} minutos.${primera}`);
   } else {
+    peekMap(12000);
     announce("Recalculando ruta.");
   }
 }
@@ -341,6 +421,7 @@ function onNavPosition() {
     const [slon, slat] = step.maneuver.location;
     const d = distanceKm(gps.lat, gps.lon, slat, slon) * 1000;   // metros
     if (!nav.announcedNear && d < 150 && d > 35) {
+      peekMap(12000);
       announce(`En ${Math.round(d / 10) * 10} metros, ${stepText(step).charAt(0).toLowerCase() + stepText(step).slice(1)}.`);
       nav.announcedNear = true;
     } else if (d <= 35) {
@@ -353,11 +434,17 @@ function onNavPosition() {
 }
 
 function openNavPanel() {
-  document.getElementById('nav-panel').style.display = 'flex';
+  const panel = document.getElementById('nav-panel');
+  panel.style.display = 'flex';
+  panel.classList.remove('mini');
+  document.querySelector('.center-panel').classList.add('map-open');
+  updateNavMiniButton();
   if (!navMap) {
     navMap = L.map('nav-map', { zoomControl: false, attributionControl: true });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19, attribution: '© OpenStreetMap © CARTO'
+    // Mapa de calles de Esri (gratis, sin clave), oscurecido con un filtro para el estilo KITT.
+    // (El de CARTO que usábamos ahora pide clave: salía "API KEY REQUIRED")
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19, maxNativeZoom: 17, attribution: 'Tiles © Esri'
     }).addTo(navMap);
     navMap.setView(gps ? [gps.lat, gps.lon] : [-1.6636, -78.6546], 15);
   }
@@ -370,8 +457,41 @@ function stopNavigation(silent) {
     if (navRouteLayer) { navMap.removeLayer(navRouteLayer); navRouteLayer = null; }
     if (navDestMarker) { navMap.removeLayer(navDestMarker); navDestMarker = null; }
   }
+  clearTimeout(navAutoMiniTimer);
   document.getElementById('nav-panel').style.display = 'none';
+  document.querySelector('.center-panel').classList.remove('map-open');
   if (silent !== true) document.getElementById('status').innerText = "RUTA CANCELADA";
+}
+
+// Achicar el mapa a una barrita con la indicación (la ruta y la voz siguen)
+function toggleNavMini(force) {
+  const panel = document.getElementById('nav-panel');
+  const mini = typeof force === 'boolean' ? force : !panel.classList.contains('mini');
+  panel.classList.toggle('mini', mini);
+  // Mapa abierto = ocupa el lugar de las luces rojas; achicado = vuelven las luces
+  document.querySelector('.center-panel').classList.toggle('map-open', !mini);
+  updateNavMiniButton();
+  if (!mini && navMap) setTimeout(() => {
+    navMap.invalidateSize();
+    if (gps) navMap.setView([gps.lat, gps.lon], Math.max(navMap.getZoom(), 16));
+  }, 150);
+}
+
+// Mostrar el mapa un momento (al acercarse a una curva) y luego volver a las luces
+function peekMap(ms = 12000) {
+  if (!nav) return;
+  toggleNavMini(false);
+  scheduleNavAutoMini(ms);
+}
+function updateNavMiniButton() {
+  const b = document.getElementById('nav-mini-btn');
+  if (b) b.innerText = document.getElementById('nav-panel').classList.contains('mini') ? 'MAPA' : '—';
+}
+// Si no tocas el mapa, se achica solo después de 20 segundos para no tapar a KITT
+let navAutoMiniTimer = null;
+function scheduleNavAutoMini(ms = 20000) {
+  clearTimeout(navAutoMiniTimer);
+  navAutoMiniTimer = setTimeout(() => { if (nav) toggleNavMini(true); }, ms);
 }
 
 function openInGoogleMaps() {

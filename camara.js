@@ -46,12 +46,30 @@ function kittSay(text) {
 
 // Información para el cerebro de KITT: quién está en el auto
 function presenceInfo() {
-  if (!camStream) return "";
+  // Lista REAL de rostros registrados (antes no se le pasaba y Gemini inventaba números)
+  const nombres = knownFaces.map(f => f.name);
+  const reg = nombres.length
+    ? `ROSTROS REGISTRADOS EN KITT: exactamente ${nombres.length} (${nombres.join(", ")}).`
+    : "ROSTROS REGISTRADOS EN KITT: ninguno todavía.";
   const partes = [];
-  if (presentNames.length) partes.push("Personas reconocidas por la cámara ahora mismo: " + presentNames.join(", ") + ".");
-  if (unknownCount) partes.push(`Además hay ${unknownCount} persona(s) que no conoces.`);
-  if (!partes.length) partes.push("La cámara no ve a nadie en este momento.");
-  return "CÁMARA DEL AUTO: " + partes.join(" ");
+  if (camStream) {
+    if (presentNames.length) partes.push("Personas reconocidas por la cámara ahora mismo: " + presentNames.join(", ") + ".");
+    if (unknownCount) partes.push(`Además hay ${unknownCount} persona(s) que no conoces.`);
+    if (!partes.length) partes.push("La cámara no ve a nadie en este momento.");
+  } else partes.push("La cámara está apagada ahora.");
+  partes.push("(Tú no registras rostros: lo hace el sistema cuando David dice, por ejemplo, 'guarda a esta persona como Ana'. Nunca digas que guardaste a alguien como 'sin identificar'.)");
+  return reg + "\n  CÁMARA DEL AUTO: " + partes.join(" ");
+}
+
+// Preguntas sobre los rostros: respuesta exacta sin pasar por Gemini
+function respuestaRostros(t) {
+  if (!/\b(rostros?|caras?|personas?)\b/.test(t)) return null;
+  if (!/\b(cuant[oa]s|quien(es)?|que|cuales|lista|conoces|registrad[oa]s|guardad[oa]s)\b/.test(t)) return null;
+  if (!/\b(registr|guard|conoc|memoria|tienes|sabes)\w*/.test(t)) return null;
+  const n = knownFaces.map(f => f.name);
+  if (!n.length) return "David, todavía no tengo ningún rostro registrado.";
+  if (n.length === 1) return `David, tengo un solo rostro registrado: ${n[0]}.`;
+  return `David, tengo ${n.length} rostros registrados: ${n.slice(0, -1).join(", ")} y ${n[n.length - 1]}.`;
 }
 
 // ---------- Pantalla de inicio ----------
@@ -70,7 +88,8 @@ function startKitt() {
 
   // Encender la cámara si estaba encendida la última vez
   // Cámara automática (salvo que la hayas apagado a propósito)
-  if (localStorage.getItem('kitt_cam') !== 'off') startCamera();
+  // Al iniciar: la cámara se enciende, reconoce y saluda, registra caras nuevas y luego se apaga sola
+  if (localStorage.getItem('kitt_cam') !== 'off') { camSession = { start: Date.now() }; startCamera(); }
   if (typeof keepScreenOn === 'function') keepScreenOn();
 
   // Saludo inicial y luego conversación automática
@@ -119,10 +138,10 @@ function buildMatcher() {
   if (!modelsReady || !knownFaces.length) { faceMatcher = null; return; }
   const labeled = knownFaces.map(f =>
     new faceapi.LabeledFaceDescriptors(f.name, f.descriptors.map(d => new Float32Array(d))));
-  faceMatcher = new faceapi.FaceMatcher(labeled, 0.5);
+  faceMatcher = new faceapi.FaceMatcher(labeled, 0.55);
 }
 
-const detectorOptions = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+const detectorOptions = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.35 });
 
 // ---------- Cámara ----------
 async function startCamera() {
@@ -169,6 +188,7 @@ function stopCamera(save = true) {
 }
 
 function toggleCamera() {
+  camSession = null;          // si la prendes a mano, se queda prendida hasta que la apagues
   if (camStream) stopCamera(); else startCamera();
 }
 
@@ -219,6 +239,7 @@ async function scanFaces() {
         : [...presentNames, ...(unknown ? [`${unknown} DESCONOCIDO(S)`] : [])].join(" · ").toUpperCase();
 
     greetPeople(dets.length);
+    checkCamSessionEnd(dets.length);
   } catch (e) {
     console.warn("Error al analizar la cámara:", e);
   } finally {
@@ -250,6 +271,38 @@ function greetPeople(totalFaces) {
   }
 }
 
+// ---------- Sesión de cámara al iniciar KITT ----------
+// La cámara se enciende al saludar, reconoce a quien esté, pregunta por caras nuevas
+// y se apaga sola cuando termina (o a los 30 s si no ve a nadie, máximo 2 minutos).
+let camSession = null;          // { start, allKnownSince }
+const CAM_SESSION_EMPTY_S = 30;
+const CAM_SESSION_MAX_S = 120;
+
+function checkCamSessionEnd(totalFaces) {
+  if (!camSession || !camStream) return;
+  const now = Date.now();
+  const s = (now - camSession.start) / 1000;
+  if (pendingFace) { camSession.allKnownSince = 0; return; }      // está preguntando o registrando: esperar
+  if (isSpeaking && s < CAM_SESSION_MAX_S) return;                // dejar terminar el saludo
+
+  // Todos los que se ven son conocidos y ya fueron saludados → apagar a los 4 s
+  const todosConocidos = totalFaces > 0 && unknownCount === 0 &&
+    presentNames.length > 0 && presentNames.every(n => lastGreet[n]);
+  if (todosConocidos) {
+    if (!camSession.allKnownSince) camSession.allKnownSince = now;
+    if (now - camSession.allKnownSince > 4000) return endCamSession("CÁMARA APAGADA: OCUPANTES RECONOCIDOS");
+  } else camSession.allKnownSince = 0;
+
+  if (totalFaces === 0 && s > CAM_SESSION_EMPTY_S) return endCamSession("CÁMARA APAGADA: NO VI A NADIE");
+  if (s > CAM_SESSION_MAX_S) return endCamSession("CÁMARA APAGADA");
+}
+
+function endCamSession(msg) {
+  camSession = null;
+  stopCamera(false);            // false = la próxima vez que inicies KITT vuelve a encenderse
+  if (!isSpeaking && !isProcessing) document.getElementById('status').innerText = msg;
+}
+
 // ---------- Registro de caras ----------
 function toggleFacesModal() {
   const box = document.getElementById('faces-box');
@@ -279,31 +332,47 @@ async function registerFace() {
   }
 
   msg.innerText = `${name}: mira a la cámara y mueve un poco la cabeza...`;
-  const video = document.getElementById('cam-video');
-  const samples = [];
-  for (let i = 0; i < 8 && samples.length < 5; i++) {
-    await new Promise(r => setTimeout(r, 500));
-    const d = await faceapi.detectSingleFace(video, detectorOptions())
-      .withFaceLandmarks().withFaceDescriptor();
-    if (d) samples.push(Array.from(d.descriptor));
-  }
-
+  const samples = await captureFaceSamples(false);
   if (samples.length < 3) {
-    msg.innerText = "No vi bien la cara. Busca más luz y vuelve a intentar.";
+    msg.innerText = "No vi bien la cara. Busca más luz, acércate a la cámara y vuelve a intentar.";
     return;
   }
+  saveFace(name, samples);
+  input.value = '';
+  msg.innerText = `✔ ${name} registrado. Apagando la cámara...`;
+  kittSay(`Registro completado. Encantado de conocerte, ${name}.`);
+  apagarCamaraTrasRegistro();
+  setTimeout(() => { document.getElementById('faces-box').style.display = 'none'; }, 1500);
+}
 
+// Toma 5 fotos de la cara (la más grande; si preferUnknown, la más grande que NO conoce)
+async function captureFaceSamples(preferUnknown) {
+  const video = document.getElementById('cam-video');
+  const samples = [];
+  for (let i = 0; i < 12 && samples.length < 5; i++) {
+    await new Promise(r => setTimeout(r, 400));
+    const dets = await faceapi.detectAllFaces(video, detectorOptions()).withFaceLandmarks().withFaceDescriptors();
+    let cands = dets;
+    if (preferUnknown && faceMatcher) {
+      const unk = dets.filter(d => faceMatcher.findBestMatch(d.descriptor).label === 'unknown');
+      if (unk.length) cands = unk;
+    }
+    if (!cands.length) continue;
+    const big = cands.reduce((m, d) => d.detection.box.area > m.detection.box.area ? d : m);
+    samples.push(Array.from(big.descriptor));
+  }
+  return samples;
+}
+
+function saveFace(name, samples) {
   const existing = knownFaces.find(f => f.name.toLowerCase() === name.toLowerCase());
   if (existing) existing.descriptors.push(...samples);
   else knownFaces.push({ name, descriptors: samples });
-  localStorage.setItem('kitt_faces', JSON.stringify(knownFaces));
+  try { localStorage.setItem('kitt_faces', JSON.stringify(knownFaces)); }
+  catch (e) { console.error("No se pudo guardar la cara:", e); }
   buildMatcher();
   lastGreet[name] = Date.now();   // no saludar enseguida a quien se acaba de registrar
-
-  input.value = '';
-  msg.innerText = `✔ ${name} registrado.`;
   renderFacesList();
-  kittSay(`Registro completado. Encantado de conocerte, ${name}.`);
 }
 
 function deleteFace(i) {
@@ -373,11 +442,66 @@ function normalizar(t) {
           .replace(/[.,;:!¡?¿"]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const NAME_KEYS = ['como', 'llama', 'llamo', 'nombre', 'ponle', 'llamalo', 'llamala', 'llamale'];
+const NAME_STOP = new Set(['si', 'no', 'claro', 'dale', 'ok', 'okay', 'bueno', 'kitt', 'kit', 'por', 'favor', 'de', 'del', 'el', 'la', 'los',
+  'a', 'al', 'y', 'es', 'soy', 'mi', 'su', 'tu', 'esta', 'este', 'esa', 'ese', 'persona', 'cara', 'rostro', 'acompanante', 'copiloto',
+  'guarda', 'guardalo', 'guardala', 'guardale', 'registra', 'registralo', 'registrala', 'registrale', 'recuerda', 'recuerdalo', 'recuerdala',
+  'graba', 'grabalo', 'grabala', 'aprende', 'memoriza', 'se', 'que', 'pues', 'ya', 'ahora', 'con', 'en', 'lo', 'le', 'nombre', 'como', 'llama']);
+
 function extraerNombre(texto) {
-  let t = texto.replace(/[.,;:!¡?¿"]/g, ' ').trim();
-  t = t.replace(/^(se llama|me llamo|mi nombre es|su nombre es|es|soy|registralo como|regístralo como|ponle|llamalo|llámalo)\s+/i, '');
-  const palabras = t.split(/\s+/).filter(Boolean).slice(0, 2);
-  return palabras.map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+  const words = texto.replace(/[.,;:!¡?¿"«»]/g, ' ').split(/\s+/).filter(Boolean);
+  const n = words.map(w => normalizar(w));
+  let start = -1;
+  n.forEach((w, i) => { if (NAME_KEYS.includes(w)) start = i + 1; });               // después de "como", "se llama"...
+  if (start < 0) { const i = n.findIndex(w => w === 'es' || w === 'soy'); start = i >= 0 ? i + 1 : 0; }
+  const out = [];
+  for (let i = start; i < words.length && out.length < 2; i++) {
+    if (NAME_STOP.has(n[i])) { if (out.length) break; else continue; }
+    if (!/\p{L}/u.test(words[i])) continue;
+    out.push(words[i]);
+  }
+  return out.map(p => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()).join(' ');
+}
+
+// ¿Es una orden directa de registrar una cara? ("guarda a esta persona como Ana", "ella se llama Ana")
+function esOrdenRegistrar(t) {
+  const verbo = /\b(registr|guard|memoriz|grab)\w*/.test(t);
+  const objeto = /\b(cara|rostro|persona|acompanante|copiloto|pasajer\w*|el|ella|lo|la)\b|\b\w+(lo|la|le)\b|\bcomo\b/.test(t);
+  if (verbo && objeto && /\b(cara|rostro|persona|acompanante|copiloto|pasajer\w*|como|nombre)\b/.test(t)) return true;
+  if (unknownCount > 0 && /\b(el|ella|esta persona|mi acompanante|mi copiloto)\s+se\s+llama\b/.test(t)) return true;
+  return false;
+}
+
+async function registrarPorVoz(name, samples) {
+  if (!camStream) {
+    kittReply("Encendiendo la cámara. Que mire hacia mí, por favor.");
+    await startCamera();
+    if (!camStream) { kittReply("No pude encender la cámara, David."); return; }
+  }
+  if (!samples || samples.length < 3) {
+    document.getElementById('status').innerText = "CAPTURANDO ROSTRO...";
+    samples = await captureFaceSamples(true);
+  }
+  if (samples.length < 2) {
+    kittReply("No logré ver bien el rostro. Que mire a la cámara con algo de luz y me lo vuelves a pedir.");
+    lastNewFaceAsk = 0;
+    return;
+  }
+  saveFace(name, samples);
+  kittReply(`Listo, guardé el rostro como ${name}. Encantado de conocerte, ${name}.`);
+  apagarCamaraTrasRegistro();
+}
+
+// Después de registrar un rostro, la cámara se apaga sola.
+// (Solo por ahora: la próxima vez que inicies KITT vuelve a encenderse para saludar a quien suba.)
+function apagarCamaraTrasRegistro() {
+  pendingFace = null;
+  unknownStreak = 0;
+  camSession = null;
+  setTimeout(() => {
+    stopCamera(false);
+    document.getElementById('status').innerText = "CÁMARA APAGADA";
+  }, 1500);
 }
 
 function kittReply(text) {
@@ -387,12 +511,32 @@ function kittReply(text) {
 
 // Devuelve true si la frase era parte del registro (y no debe ir a Gemini)
 async function handleFaceDialog(userText) {
-  if (!pendingFace) return false;
-  if (Date.now() - pendingFace.time > 90000) { pendingFace = null; return false; }   // se venció
   const t = normalizar(userText);
 
+  // Orden directa en cualquier momento
+  if (!pendingFace || pendingFace.stage === 'confirm') {
+    if (esOrdenRegistrar(t)) {
+      const name = extraerNombre(userText);
+      const samples = pendingFace ? pendingFace.samples : null;
+      if (!name) {
+        pendingFace = { stage: 'name', samples: samples || [], time: Date.now() };
+        kittReply("Claro. ¿Con qué nombre lo guardo?");
+        return true;
+      }
+      pendingFace = null;
+      await registrarPorVoz(name, samples);
+      return true;
+    }
+  }
+
+  if (!pendingFace) return false;
+  if (Date.now() - pendingFace.time > 180000) { pendingFace = null; return false; }   // se venció
+
   if (pendingFace.stage === 'confirm') {
-    if (/^(si|claro|dale|ok|okay|bueno|por favor|registralo|registrala|hazlo|afirmativo|de acuerdo)\b/.test(t)) {
+    if (/^(si|claro|dale|ok|okay|bueno|por favor|registralo|registrala|guardalo|guardala|hazlo|afirmativo|de acuerdo)\b/.test(t)) {
+      // ¿Ya dijo el nombre? ("sí, se llama Ana")
+      const name = /\b(como|llama|nombre|ponle)\b/.test(t) ? extraerNombre(userText) : '';
+      if (name) { const sm = pendingFace.samples; pendingFace = null; await registrarPorVoz(name, sm); return true; }
       pendingFace.stage = 'name';
       pendingFace.time = Date.now();
       kittReply("Perfecto. ¿Cuál es su nombre?");
@@ -401,6 +545,7 @@ async function handleFaceDialog(userText) {
     if (/^(no|nunca|despues|luego|negativo|todavia no|ahora no)\b/.test(t)) {
       pendingFace = null;
       kittReply("Entendido, David. No lo registraré.");
+      if (camSession) apagarCamaraTrasRegistro();
       return true;
     }
     pendingFace = null;          // habló de otra cosa: seguir la conversación normal
@@ -408,23 +553,12 @@ async function handleFaceDialog(userText) {
   }
 
   if (pendingFace.stage === 'name') {
+    if (/^(cancela|olvidalo|dejalo|no importa|ninguno)\b/.test(t)) { pendingFace = null; kittReply("Cancelado."); if (camSession) apagarCamaraTrasRegistro(); return true; }
     const name = extraerNombre(userText);
-    if (!name) { kittReply("No entendí el nombre. ¿Me lo repites?"); return true; }
+    if (!name) { pendingFace.time = Date.now(); kittReply("No entendí el nombre. ¿Me lo repites?"); return true; }
     const samples = pendingFace.samples;
     pendingFace = null;
-    if (samples.length < 2) {
-      kittReply("No logré captar bien el rostro. Pídele que mire a la cámara y lo intentamos de nuevo.");
-      lastNewFaceAsk = 0;
-      return true;
-    }
-    const existing = knownFaces.find(f => f.name.toLowerCase() === name.toLowerCase());
-    if (existing) existing.descriptors.push(...samples);
-    else knownFaces.push({ name, descriptors: samples });
-    localStorage.setItem('kitt_faces', JSON.stringify(knownFaces));
-    buildMatcher();
-    lastGreet[name] = Date.now();
-    renderFacesList();
-    kittReply(`Registro completado. Encantado de conocerte, ${name}.`);
+    await registrarPorVoz(name, samples);
     return true;
   }
   return false;
@@ -434,5 +568,11 @@ async function handleFaceDialog(userText) {
 const _processWithKittOriginal = processWithKitt;
 processWithKitt = async function (userText) {
   if (await handleFaceDialog(userText)) return;
+  const rr = respuestaRostros(normalizar(userText));
+  if (rr) {
+    chatHistory.push({ role: "user", parts: [{ text: userText }] }, { role: "model", parts: [{ text: rr }] });
+    kittReply(rr);
+    return;
+  }
   return _processWithKittOriginal(userText);
 };

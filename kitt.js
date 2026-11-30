@@ -63,6 +63,48 @@ function updateMemoryCount() {
   document.getElementById('mem-count').innerText = `MEMORIAS: ${memories.length}`;
 }
 
+// ===== HORA Y FECHA (siempre la hora de Ecuador) =====
+const KITT_TZ = 'America/Guayaquil';
+function kittHM(d = new Date()) {
+  const parts = new Intl.DateTimeFormat('es-EC', { timeZone: KITT_TZ, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d);
+  const get = t => parseInt(parts.find(p => p.type === t).value, 10);
+  return { h: get('hour'), m: get('minute') };
+}
+// "Son las 4 y 35 de la tarde" / "Es la una en punto de la tarde"
+function horaHablada(d = new Date()) {
+  const { h, m } = kittHM(d);
+  const h12 = h % 12 || 12;
+  const parte = h === 12 ? 'del mediodía' : h === 0 ? 'de la noche' : h < 6 ? 'de la madrugada' : h < 12 ? 'de la mañana' : h < 19 ? 'de la tarde' : 'de la noche';
+  const base = h12 === 1 ? 'Es la una' : `Son las ${h12}`;
+  if (m === 0) return `${base} en punto ${parte}`;
+  if (m === 30) return `${base} y media ${parte}`;
+  return `${base} y ${m} ${parte}`;
+}
+function fechaHablada(d = new Date()) {
+  return d.toLocaleDateString('es-EC', { timeZone: KITT_TZ, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+function horaCorta(d = new Date()) {
+  const { h, m } = kittHM(d);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+function timeInfo() {
+  return `FECHA Y HORA ACTUAL EN ECUADOR: ${fechaHablada()}, ${horaCorta()} (${horaHablada().toLowerCase()}). ` +
+    `Si David pregunta la hora o la fecha usa EXACTAMENTE este dato; nunca la inventes ni la calcules.`;
+}
+function sinTildes(t) {
+  return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+// Respuestas que se dan al instante, sin preguntar a Gemini (no pueden fallar)
+function localAnswer(userText) {
+  const t = sinTildes(userText);
+  if (/\b(que hora(s)? (es|son|tienes)|dime la hora|la hora por favor|me das la hora)\b/.test(t)) return `David, ${horaHablada().charAt(0).toLowerCase() + horaHablada().slice(1)}.`;
+  if (/\b(que fecha|que dia es hoy|a cuantos estamos|que dia estamos)\b/.test(t)) return `David, hoy es ${fechaHablada()}.`;
+  return null;
+}
+function esPreguntaClima(userText) {
+  return /\b(clima|temperatura|grados|llover|lluvia|llueve|llovera|frio|calor|nublado|soleado|sol|tiempo hace|como esta el tiempo|el tiempo)\b/.test(sinTildes(userText));
+}
+
 // Reconocimiento de voz (Oídos)
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = new SpeechRecognition();
@@ -176,6 +218,17 @@ async function askGemini(systemPrompt) {
 
 // Cerebro y Memoria con Gemini
 async function processWithKitt(userText) {
+  // Hora y fecha: respuesta inmediata y exacta
+  const local = localAnswer(userText);
+  if (local) {
+    chatHistory.push({ role: "user", parts: [{ text: userText }] });
+    chatHistory.push({ role: "model", parts: [{ text: local }] });
+    if (chatHistory.length > 10) chatHistory = chatHistory.slice(-10);
+    document.getElementById('transcript').innerText = `KITT: "${local}"`;
+    speak(local);
+    return;
+  }
+
   if (!API_KEY) {
     configApiKey();
     return;
@@ -184,19 +237,32 @@ async function processWithKitt(userText) {
   isProcessing = true;
   document.getElementById('status').innerText = "PROCESANDO...";
 
+  // Si pregunta por el clima, traer datos frescos antes de responder
+  if (esPreguntaClima(userText) && typeof refreshWeatherIfNeeded === 'function') {
+    document.getElementById('status').innerText = "CONSULTANDO EL CLIMA...";
+    try { await refreshWeatherIfNeeded(10); } catch (e) {}
+  }
+
   const systemPrompt = `Eres K.I.T.T., una inteligencia artificial autónoma instalada en el vehículo clásico de David. 
   Llama siempre a tu piloto por su nombre: David.
-  Tu personalidad es leal, analítica, protectora con David, educada y con un ligero toque de humor seco o sarcasmo elegante.
+  Tu personalidad es la del K.I.T.T. original de "El Auto Fantástico": educado, sereno, sofisticado y ligeramente irónico,
+  más parecido a un mayordomo británico refinado que a una computadora. Leal, analítico y protector con David.
+  Hablas con cortesía impecable ("Por supuesto, David", "Me temo que...", "Si me permites una observación..."),
+  con humor seco y elegante muy sutil, nunca grosero ni exagerado. Jamás suenas robótico ni usas jerga.
   Habla de forma natural, concisa y directa (ideal para conversar mientras se conduce, sin textos largos ni listas).
   
   MEMORIAS GUARDADAS DE DAVID Y EL AUTO:
   ${memories.length > 0 ? memories.join('\n- ') : 'Aún no hay recuerdos previos.'}
   
+  ${timeInfo()}
+
   ${modeInstruction()}
 
   ${typeof presenceInfo === 'function' ? presenceInfo() : ''}
 
   ${typeof travelInfo === 'function' ? travelInfo() : ''}
+
+  REGLA DE HONESTIDAD: usa solo los datos que aparecen aquí. Si te preguntan algo que no está en estos datos (cantidades, nombres, velocidades, lugares), di que no lo sabes. NUNCA inventes números.
 
   INSTRUCCIÓN DE MEMORIA: Si David menciona algún dato nuevo e importante sobre sí mismo, sus gustos, planes, mantenimiento del auto o experiencias, al final de tu respuesta añade exactamente una etiqueta oculta así: [MEMORIA: dato resumido en una frase corta]. Si no hay nada nuevo que recordar, no pongas la etiqueta.`;
 
@@ -328,7 +394,7 @@ async function speakBrowser(text, onDone, intento = 1) {
     utterance.lang = 'es-MX';
     console.warn("No encontré voz de hombre en español.");
   }
-  utterance.pitch = 0.95;
+  utterance.pitch = 0.88;   // un poco más grave y sereno
   utterance.rate = MODES[kittMode].rate;
 
   utterance.onstart = () => startWave();
@@ -393,9 +459,9 @@ let voiceEnabled = localStorage.getItem('kitt_voice') !== 'off';
 let kittMode = localStorage.getItem('kitt_mode') || 'normal';
 
 const MODES = {
-  calma:  { rate: 0.95, prompt: "MODO ACTUAL: CALMA. Habla con un tono tranquilo, pausado y relajante." },
-  normal: { rate: 1.02, prompt: "MODO ACTUAL: NORMAL. Habla con tu estilo habitual." },
-  alerta: { rate: 1.12, prompt: "MODO ACTUAL: ALERTA. Responde muy breve, directo y enfocado, como en una situación urgente." }
+  calma:  { rate: 0.9, prompt: "MODO ACTUAL: CALMA. Habla con un tono tranquilo, pausado y relajante." },
+  normal: { rate: 0.96, prompt: "MODO ACTUAL: NORMAL. Habla con tu estilo habitual." },
+  alerta: { rate: 1.08, prompt: "MODO ACTUAL: ALERTA. Responde muy breve, directo y enfocado, como en una situación urgente." }
 };
 if (!MODES[kittMode]) kittMode = 'normal';
 
@@ -429,9 +495,8 @@ function resetChat() {
 }
 
 function sayTime() {
-  const now = new Date();
-  const hora = now.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
-  const texto = `David, son las ${hora}.`;
+  const h = horaHablada();
+  const texto = `David, ${h.charAt(0).toLowerCase() + h.slice(1)}.`;
   document.getElementById('transcript').innerText = `KITT: "${texto}"`;
   speak(texto);
 }
@@ -465,6 +530,10 @@ document.getElementById('status').innerText = "EN ESPERA";
 // ===== VOZ ESTILO KITT (Gemini TTS + efecto electrónico) =====
 // Puedes probar otras voces de Gemini: "Charon", "Orus", "Iapetus", "Algieba", "Fenrir"
 const KITT_VOICE = "Charon";
+// Cómo debe sonar la voz (Gemini TTS acepta indicaciones de estilo antes del texto)
+const KITT_TTS_STYLE = "Lee el siguiente texto en español con voz masculina serena, educada y sofisticada, " +
+  "como un mayordomo británico refinado, con calma, buena dicción y un leve matiz irónico. " +
+  "Lee SOLO el texto que va después de los dos puntos, sin leer esta indicación";
 // Orden: primero el modelo de voz más rápido
 const KITT_TTS_MODELS = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
 let workingTtsModel = null;   // se recuerda el modelo que funcionó para no perder tiempo
@@ -549,7 +618,7 @@ async function fetchTtsModel(text, model) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: text }] }],
+      contents: [{ parts: [{ text: `${KITT_TTS_STYLE}:\n\n${text}` }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: KITT_VOICE } } }
@@ -577,7 +646,7 @@ async function playBuffer(buffer) {
   return new Promise(resolve => {
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = MODES[kittMode].rate >= 1.1 ? 1.04 : 1.0;
+    src.playbackRate.value = MODES[kittMode].rate >= 1.05 ? 1.04 : 1.0;
 
     const highpass = audioCtx.createBiquadFilter();   // quita graves (parlante del tablero)
     highpass.type = 'highpass'; highpass.frequency.value = 160;
@@ -587,8 +656,8 @@ async function playBuffer(buffer) {
 
     const delay = audioCtx.createDelay();              // eco muy corto = timbre electrónico
     delay.delayTime.value = 0.011;
-    const feedback = audioCtx.createGain(); feedback.gain.value = 0.28;
-    const wet = audioCtx.createGain(); wet.gain.value = 0.35;
+    const feedback = audioCtx.createGain(); feedback.gain.value = 0.18;
+    const wet = audioCtx.createGain(); wet.gain.value = 0.22;
 
     const comp = audioCtx.createDynamicsCompressor();
     const analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
@@ -637,8 +706,7 @@ function toggleVoiceType() {
 updateVoiceTypeButton();
 
 function sayDate() {
-  const fecha = new Date().toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const texto = `David, hoy es ${fecha}.`;
+  const texto = `David, hoy es ${fechaHablada()}.`;
   document.getElementById('transcript').innerText = `KITT: "${texto}"`;
   speak(texto);
 }

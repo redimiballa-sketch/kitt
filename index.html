@@ -25,6 +25,7 @@
       justify-content: space-between;
       border-bottom: 1px solid #440000;
       padding-bottom: 10px;
+      gap: 18px;
       font-size: 14px;
     }
     .modulator {
@@ -237,15 +238,22 @@
     }
 
     /* ===== MAPA Y MÚSICA ===== */
+    /* El mapa aparece DENTRO del tablero, en lugar de las luces rojas */
     #nav-panel {
-      display: none; flex-direction: column; position: fixed; z-index: 12;
-      left: 16px; right: 16px; bottom: 96px; height: 42vh;
-      border: 2px solid #ff2a2a; background: #000;
+      display: none; flex-direction: column; overflow: hidden;
+      width: min(560px, 58vw); border: 2px solid #ff2a2a; background: #000;
+      box-shadow: 0 0 16px rgba(255, 0, 0, .35);
     }
-    @media (min-width: 900px) { #nav-panel { left: auto; width: 40vw; top: 70px; bottom: 96px; height: auto; } }
     #nav-head { display: flex; gap: 6px; align-items: center; padding: 6px; border-bottom: 1px solid #440000; }
     #nav-info { flex: 1; font-size: 13px; color: #22e03a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #nav-map { flex: 1; }
+    #nav-map { height: min(340px, 42vh); position: relative; overflow: hidden; }
+    #nav-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.95) saturate(0.5); }
+    #nav-map { background: #111; }
+    .center-panel.map-open .modulator { display: none; }
+    #nav-panel.mini { width: min(420px, 58vw); }
+    #nav-panel.mini #nav-map { display: none; }
+    #nav-panel.mini #nav-info { font-size: 14px; }
+    @media (max-width: 600px) { #nav-panel { width: 62vw; } #nav-map { height: 34vh; } }
     #music-bar {
       display: none; position: fixed; z-index: 12; top: 56px; left: 16px;
       flex-direction: column; gap: 4px; padding: 6px; background: #0d0000; border: 2px solid #ff2a2a; width: 236px;
@@ -253,6 +261,19 @@
     #music-head { display: flex; gap: 6px; align-items: center; }
     #music-title { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #music-player iframe { border: 0; display: block; }
+
+    /* ===== RELOJ Y OÍDO ===== */
+    #clock-info { color: #f4ef3a; letter-spacing: 1px; white-space: nowrap; }
+    #ear-meter { position: relative; width: 260px; max-width: 70vw; height: 6px; background: #220000; border: 1px solid #440000; visibility: hidden; }
+    #ear-meter-bar { height: 100%; width: 0; background: #ff2a2a; transition: width .08s; }
+    #ear-meter-thr { position: absolute; top: -3px; width: 2px; height: 12px; background: #fff; left: 0; }
+    #ear-box {
+      display: none; position: fixed; top: 8%; left: 10%; width: 80%; max-height: 84%;
+      background: #0d0000; border: 2px solid #ff2a2a; padding: 20px; box-sizing: border-box; overflow-y: auto; z-index: 20;
+    }
+    #ear-box select { background: #110000; color: #ff6666; border: 1px solid #ff2a2a; font-family: inherit; font-size: 14px; padding: 8px; max-width: 100%; }
+    #ear-box input[type=range] { width: 100%; max-width: 360px; accent-color: #ff2a2a; }
+    #ear-box .note { color: #aaa; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -263,7 +284,8 @@
   </div>
 
   <div class="header">
-    <div>SISTEMA: K.I.T.T. v1.0</div>
+    <div>SISTEMA: K.I.T.T. v13</div>
+    <div id="clock-info">--:--</div>
     <div id="gps-info">GPS EN ESPERA</div>
     <div id="mem-count">MEMORIAS: 0</div>
   </div>
@@ -275,9 +297,19 @@
       <button class="sq red" onclick="toggleConversation()" title="Hablar con KITT">MIC</button>
       <button class="sq red" onclick="resetChat()" title="Empezar una conversación nueva">NUEVO<br>CHAT</button>
       <button class="sq red" id="btn-voice-type" onclick="toggleVoiceType()" title="Cambiar entre voz rápida y voz KITT">VOZ<br>RÁPIDA</button>
+      <button class="sq yellow" id="btn-ear" onclick="toggleEarMode()" title="Oído fuerte: para el carro, no hace falta gritar">OÍDO<br>NORMAL</button>
     </div>
 
     <div class="center-panel">
+      <div id="nav-panel">
+        <div id="nav-head">
+          <div id="nav-info">CALCULANDO RUTA...</div>
+          <button class="mini" id="nav-mini-btn" onclick="toggleNavMini()" title="Achicar / agrandar el mapa">—</button>
+          <button class="mini" onclick="openInGoogleMaps()" title="Abrir en Google Maps">MAPS</button>
+          <button class="mini" onclick="stopNavigation()" title="Cancelar ruta">✕</button>
+        </div>
+        <div id="nav-map"></div>
+      </div>
       <div class="modulator" id="modulator">
         <div class="column" id="col-0"></div>
         <div class="column" id="col-1"></div>
@@ -307,6 +339,7 @@
   </div>
 
   <div id="status">ESPERANDO INICIALIZACIÓN...</div>
+  <div id="ear-meter" title="Nivel del micrófono (la raya blanca es desde dónde KITT considera que hablas)"><div id="ear-meter-bar"></div><div id="ear-meter-thr"></div></div>
   <div id="transcript">Presiona "ACTIVAR KITT" para comenzar.</div>
 
 <input type="text" id="text-input" placeholder="Escribe aquí en silencio..." style="background:#110000; color:#ff2a2a; border:1px solid #ff2a2a; padding:10px; font-family:inherit;" onkeypress="if(event.key==='Enter'){ processWithKitt(this.value); this.value=''; }">
@@ -317,6 +350,21 @@
     <button id="btn-cam" onclick="toggleCamera()">CÁMARA</button>
     <button onclick="toggleFacesModal()">CARAS</button>
     <button onclick="toggleMemoryModal()">VER MEMORIA</button>
+    <button onclick="toggleEarModal()">MICRÓFONO</button>
+  </div>
+
+  <div id="ear-box">
+    <h3>AJUSTES DEL OÍDO</h3>
+    <p class="note">Para el carro activa <b>OÍDO FUERTE</b>: KITT amplifica el micrófono, quita el ruido del motor y entiende con Gemini. Así no tienes que gritar.</p>
+    <p><button onclick="toggleEarMode()">CAMBIAR OÍDO NORMAL / FUERTE</button></p>
+    <p>Micrófono:<br><select id="mic-select" onchange="chooseMic(this.value)"></select></p>
+    <p>Volumen del micrófono: <span id="ear-gain-val"></span><br>
+      <input type="range" id="ear-gain" min="1" max="8" step="0.5" oninput="setEarGain(this.value)"></p>
+    <p>Sensibilidad: <span id="ear-sens-val"></span><br>
+      <input type="range" id="ear-sens" min="1.4" max="4.2" step="0.2" oninput="setEarSens(this.value)"><br>
+      <span class="note">Si KITT se activa con la radio o el ruido, muévelo a la derecha. Si no te oye, a la izquierda.</span></p>
+    <p class="note">Habla normal y mira la barra roja bajo el estado: cuando hablas debe pasar la raya blanca y ponerse verde.</p>
+    <button onclick="toggleEarModal()">CERRAR</button>
   </div>
 
   <div id="memory-box">
@@ -350,15 +398,6 @@
     <button class="mini" onclick="closeActionBox()">✕</button>
   </div>
 
-  <div id="nav-panel">
-    <div id="nav-head">
-      <div id="nav-info">CALCULANDO RUTA...</div>
-      <button class="mini" onclick="openInGoogleMaps()" title="Abrir en Google Maps">MAPS</button>
-      <button class="mini" onclick="stopNavigation()" title="Cancelar ruta">✕</button>
-    </div>
-    <div id="nav-map"></div>
-  </div>
-
   <div id="music-bar">
     <div id="music-head">
       <div id="music-title">♪</div>
@@ -367,8 +406,9 @@
     <div id="music-player"></div>
   </div>
 
-  <script src="kitt.js?v=5"></script>
-  <script src="camara.js?v=5"></script>
-  <script src="viaje.js?v=5"></script>
+  <script src="kitt.js?v=13"></script>
+  <script src="camara.js?v=13"></script>
+  <script src="viaje.js?v=13"></script>
+  <script src="oido.js?v=13"></script>
 </body>
 </html>
