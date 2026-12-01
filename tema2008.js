@@ -157,6 +157,19 @@ function injectTheme2008Css() {
   }
   body.t2008 #text-input { clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); padding: 10px 18px !important; }
   body.t2008 #nav-panel { border: 1px solid #ff2a2a; clip-path: polygon(0 16px, 16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%); }
+  .side-tab { display: none; }
+  body.t2008 .side-tab {
+    display: flex; align-items: center; justify-content: center; align-self: center;
+    width: 34px; height: 170px; padding: 0; font-size: 12px; letter-spacing: 3px;
+    writing-mode: vertical-rl; background: #120000; color: #ff4a3a; border: 1px solid #ff2a2a; border-radius: 0;
+  }
+  body.t2008 .side-tab.left  { clip-path: polygon(0 0, 100% 12px, 100% calc(100% - 12px), 0 100%); }
+  body.t2008 .side-tab.right { clip-path: polygon(0 12px, 100% 0, 100% 100%, 0 calc(100% - 12px)); }
+  body.t2008 .side-tab:active { background: #ff2a2a; color: #1a0000; }
+  body.t2008 .dash.closed .side-panel { display: none; }
+  body.t2008 .dash.closed #kitt-orb svg { width: min(430px, 64vw); }
+  body.t2008 .dash:not(.closed) .side-panel { animation: slideIn .25s ease-out; }
+  @keyframes slideIn { from { opacity: 0; transform: scaleX(.6); } to { opacity: 1; transform: none; } }
   @media (max-width: 600px) {
     body.t2008 button.sq, body.t2008 button.sq.yellow, body.t2008 button.sq.red { width: 56px; }
     body.t2008 .header > div { padding: 3px 10px; font-size: 11px; }
@@ -191,6 +204,38 @@ buildOrb();
   }
 })();
 applyTheme();
+
+// ---------- Botones laterales desplegables (solo estilo 2008) ----------
+let sideTimer = null;
+function setSidePanels(abrir) {
+  const dash = document.querySelector('.dash');
+  if (!dash) return;
+  dash.classList.toggle('closed', !abrir);
+  document.querySelectorAll('.side-tab').forEach(b => {
+    const izq = b.classList.contains('left');
+    b.innerText = abrir ? (izq ? '◀ CERRAR' : 'CERRAR ▶') : (izq ? 'MENÚ ▶' : '◀ MENÚ');
+  });
+  clearTimeout(sideTimer);
+  if (abrir) sideTimer = setTimeout(() => setSidePanels(false), 15000);   // se esconden solos a los 15 s
+}
+function toggleSidePanels() {
+  const dash = document.querySelector('.dash');
+  setSidePanels(dash.classList.contains('closed'));
+}
+(function buildSideTabs() {
+  const dash = document.querySelector('.dash');
+  if (!dash || document.querySelector('.side-tab')) return;
+  ['left', 'right'].forEach(lado => {
+    const b = document.createElement('button');
+    b.className = 'side-tab ' + lado;
+    b.title = 'Mostrar / ocultar botones';
+    b.onclick = toggleSidePanels;
+    if (lado === 'left') dash.insertBefore(b, dash.firstChild); else dash.appendChild(b);
+  });
+  // mientras uses los botones, no se esconden
+  document.querySelectorAll('.side-panel').forEach(p => p.addEventListener('click', () => setSidePanels(true)));
+  setSidePanels(false);
+})();
 
 // Orden de voz: "cambia al estilo clásico / estilo 2008"
 const _processWithKitt2008 = processWithKitt;
