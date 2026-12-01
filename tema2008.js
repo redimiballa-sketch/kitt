@@ -56,8 +56,14 @@ function buildOrb() {
       <g id="orb-housing">
         <rect x="6" y="6" width="548" height="228" rx="40" fill="#1a1a1a"/>
         <rect x="12" y="12" width="536" height="216" rx="36" fill="url(#orb-metal)" stroke="#8a9096" stroke-width="2"/>
-        <rect x="52" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
-        <rect x="396" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
+        <g class="orb-menu" style="cursor:pointer">
+          <rect x="52" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
+          <text x="108" y="125" text-anchor="middle" font-size="15" letter-spacing="4" fill="#7a1a14" opacity=".55" font-family="Courier New, monospace">MENÚ</text>
+        </g>
+        <g class="orb-menu" style="cursor:pointer">
+          <rect x="396" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
+          <text x="452" y="125" text-anchor="middle" font-size="15" letter-spacing="4" fill="#7a1a14" opacity=".55" font-family="Courier New, monospace">MENÚ</text>
+        </g>
       </g>
       <g transform="translate(120 0)">
         <circle cx="160" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
@@ -72,6 +78,11 @@ function buildOrb() {
       </g>
     </svg>
     <div id="orb-label">VOICE PATTERN</div>`;
+  // las rejillas negras abren / cierran los botones (no activan el micrófono)
+  wrap.querySelectorAll('.orb-menu').forEach(g => g.addEventListener('click', e => {
+    e.stopPropagation();
+    if (typeof toggleSidePanels === 'function') toggleSidePanels();
+  }));
   const spec = wrap.querySelector('#orb-spec');
   for (let i = 0; i < 26; i++) {
     const r = document.createElementNS(NS, 'rect');
@@ -189,6 +200,9 @@ function injectTheme2008Css() {
   body.t2008.minimo .header, body.t2008.minimo .modes, body.t2008.minimo .controls, body.t2008.minimo #text-input { display: none !important; }
   body.t2008.minimo { justify-content: center; gap: 18px; }
   body.t2008.minimo #orb-label { display: none; }
+  body.t2008.minimo .side-tab { display: none; }
+  body.t2008 .orb-menu:hover rect { stroke: #ff2a2a; }
+  body.t2008 .orb-menu:active rect { stroke: #ff2a2a; stroke-width: 4; }
   body.t2008 .dash:not(.closed) .side-panel { animation: slideIn .25s ease-out; }
   @keyframes slideIn { from { opacity: 0; transform: scaleX(.6); } to { opacity: 1; transform: none; } }
   @media (max-width: 600px) {
