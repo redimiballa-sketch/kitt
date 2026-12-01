@@ -37,17 +37,28 @@ function addContact(name, phone) {
   return true;
 }
 
-// Busca por nombre (exacto, empieza con, o contiene); también acepta un número directo
-function findContact(q) {
+// Busca por nombre; también acepta un número directo.
+// Ignora nombres vacíos (emojis, letras raras) para no confundirse de contacto.
+function matchContacts(q) {
   const t = normTxt(q);
-  if (!t) return null;
-  if (/^\+?[\d\s-]{7,}$/.test(String(q).trim())) return { name: String(q).trim(), phone: String(q).trim() };
-  return kittContacts.find(c => normTxt(c.name) === t)
-      || kittContacts.find(c => normTxt(c.name).startsWith(t + ' ') || normTxt(c.name).startsWith(t))
-      || kittContacts.find(c => (' ' + normTxt(c.name) + ' ').includes(' ' + t + ' '))
-      || kittContacts.find(c => t.includes(normTxt(c.name)))
-      || null;
+  if (!t) return [];
+  const lista = kittContacts.filter(c => normTxt(c.name).length >= 2);
+  const pasos = [
+    c => normTxt(c.name) === t,
+    c => normTxt(c.name).startsWith(t + ' '),
+    c => (' ' + normTxt(c.name) + ' ').includes(' ' + t + ' '),
+    c => t.length >= 3 && normTxt(c.name).startsWith(t),
+    c => normTxt(c.name).length >= 3 && (' ' + t + ' ').includes(' ' + normTxt(c.name) + ' ')
+  ];
+  for (const p of pasos) { const r = lista.filter(p); if (r.length) return r; }
+  return [];
 }
+function findContact(q) {
+  if (/^\+?[\d\s-]{7,}$/.test(String(q).trim())) return { name: String(q).trim(), phone: String(q).trim() };
+  const r = matchContacts(q);
+  return r.length === 1 ? r[0] : null;
+}
+function ultimos(p) { return String(p).replace(/\D/g, '').slice(-4); }
 
 // Para Gemini: solo los nombres (los números no hace falta mandarlos)
 function contactsInfo() {
@@ -60,12 +71,14 @@ function whatsappAction(tipo, valor) {
   const partes = valor.split('|');
   const quien = (partes[0] || '').trim();
   const texto = partes.slice(1).join('|').trim();
+  const varios = /^\+?[\d\s-]{7,}$/.test(quien) ? [] : matchContacts(quien);
+  if (varios.length > 1) { announce(`Tengo varios ${quien}: ${varios.slice(0, 4).map(x => x.name).join(', ')}. ¿A cuál le escribo, David?`); return; }
   const c = findContact(quien);
   if (!c) { announce(`No tengo a ${quien} en mis contactos, David. Dime su número y lo guardo.`); return; }
   const num = normPhone(c.phone);
   let url = `https://wa.me/${num}`;
   if (tipo === 'WHATSAPP' && texto) url += `?text=${encodeURIComponent(texto)}`;
-  const etiqueta = tipo === 'VIDEOLLAMADA' ? `WHATSAPP 📹 ${c.name}` : `WHATSAPP: ${c.name}`;
+  const etiqueta = (tipo === 'VIDEOLLAMADA' ? `WHATSAPP 📹 ${c.name}` : `WHATSAPP: ${c.name}`) + ` (…${ultimos(c.phone)})`;
   showActionButton({ url, label: etiqueta });
   if (tipo === 'VIDEOLLAMADA' && typeof speedFresh === 'function' && speedFresh() && gps.speedKmh > 10)
     announce("David, vamos en movimiento. Te recomiendo que la videollamada la tome el copiloto o detenernos primero.");
