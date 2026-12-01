@@ -618,7 +618,7 @@ async function fetchTtsModel(text, model) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: `${KITT_TTS_STYLE}:\n\n${text}` }] }],
+      contents: [{ parts: [{ text: text }] }],   // solo el texto: con indicaciones de estilo, la voz las leía en voz alta
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: KITT_VOICE } } }
