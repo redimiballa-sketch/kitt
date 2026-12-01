@@ -336,6 +336,7 @@ async function processWithKitt(userText) {
     }
 
     isProcessing = false;
+    if (typeof handleProfileTags === 'function') reply = handleProfileTags(reply);
     if (typeof handleActions === 'function') reply = handleActions(reply);
     chatHistory.push({ role: "model", parts: [{ text: reply }] });
     document.getElementById('transcript').innerText = `KITT: "${reply}"`;

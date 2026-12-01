@@ -22,6 +22,7 @@ let presentNames = [];      // personas registradas que la cámara ve ahora
 let unknownCount = 0;       // caras que no reconoce
 let lastGreet = {};         // nombre -> hora del último saludo
 let lastCompanionGreet = 0;
+const tripCompanions = new Map();   // nombre -> última vez visto en este viaje (aunque la cámara se apague)
 
 const GREET_AGAIN_MIN = 30;     // volver a saludar a la misma persona después de 30 min
 const COMPANION_AGAIN_MIN = 10; // aviso de acompañante desconocido cada 10 min como máximo
@@ -58,7 +59,15 @@ function presenceInfo() {
     if (!partes.length) partes.push("La cámara no ve a nadie en este momento.");
   } else partes.push("La cámara está apagada ahora.");
   partes.push("(Tú no registras rostros: lo hace el sistema cuando David dice, por ejemplo, 'guarda a esta persona como Ana'. Nunca digas que guardaste a alguien como 'sin identificar'.)");
-  return reg + "\n  CÁMARA DEL AUTO: " + partes.join(" ");
+  const aBordo = [...tripCompanions.keys()];
+  const fichas = knownFaces.filter(f => f.info && f.info.length)
+    .map(f => `${f.name}: ${f.info.map(i => i.t).join('; ')}`).join(' | ');
+  return reg + "\n  CÁMARA DEL AUTO: " + partes.join(" ") +
+    (aBordo.length ? `\n  OCUPANTES RECONOCIDOS EN ESTE VIAJE: ${aBordo.join(', ')}.` : '') +
+    (fichas ? `\n  FICHAS DE OCUPANTES (lo que cada uno te contó): ${fichas}` : '') +
+    `\n  FICHAS: cuando un ocupante registrado te cuente algo de sí mismo (a qué se dedica, de dónde es, gustos, cumpleaños, etc.), ` +
+    `añade al final de tu respuesta una etiqueta oculta por cada dato: [PERFIL: Nombre | dato corto]. Usa PERFIL (no MEMORIA) para datos de los acompañantes. ` +
+    `Si un acompañante está a bordo, muestra interés por conocerlo con una pregunta amable a la vez, sin ser invasivo. Nunca inventes datos de nadie.`;
 }
 
 // Preguntas sobre los rostros: respuesta exacta sin pasar por Gemini
@@ -220,7 +229,12 @@ async function scanFaces() {
     for (const d of dets) {
       if (faceMatcher) {
         const m = faceMatcher.findBestMatch(d.descriptor);
-        if (m.label !== 'unknown') { names.push(m.label); continue; }
+        if (m.label !== 'unknown') {
+          names.push(m.label);
+          const f = knownFaces.find(k => k.name === m.label);
+          if (f && !f.photo) { f.photo = cropFacePhoto(video, d.detection.box); storeFaces(); }
+          continue;
+        }
       }
       unknown++;
       if (!biggestUnknown || d.detection.box.area > biggestUnknown.detection.box.area) biggestUnknown = d;
@@ -253,7 +267,16 @@ function greetPeople(totalFaces) {
   // 1) Saludar por su nombre a las personas registradas
   for (const n of presentNames) {
     if (!lastGreet[n] || now - lastGreet[n] > GREET_AGAIN_MIN * 60000) {
-      if (kittSay(`${saludoHora()}, ${n}. Qué gusto tenerte a bordo.`)) lastGreet[n] = now;
+      const f = knownFaces.find(k => k.name === n);
+      const pregunta = f ? preguntaParaConocer(f) : '';
+      const saludo = `${saludoHora()}, ${n}. Qué gusto tenerte a bordo.${pregunta ? ' ' + pregunta : ''}`;
+      if (kittSay(saludo)) {
+        lastGreet[n] = now;
+        tripCompanions.set(n, now);
+        if (f) { f.seen = (f.seen || 0) + 1; f.lastSeen = now; if (pregunta) f.askedAt = now; storeFaces(); }
+        chatHistory.push({ role: "user", parts: [{ text: `(La cámara reconoce que ${n} subió al auto.)` }] },
+                         { role: "model", parts: [{ text: saludo }] });
+      }
       return;
     }
   }
@@ -315,7 +338,7 @@ function renderFacesList() {
   const list = document.getElementById('faces-list');
   list.innerHTML = knownFaces.length
     ? knownFaces.map((f, i) =>
-        `<li>${f.name} <button class="mini" onclick="deleteFace(${i})">BORRAR</button></li>`).join('')
+        `<li>${f.name} <button class="mini" onclick="showFicha(knownFaces[${i}])">VER FICHA</button> <button class="mini" onclick="deleteFace(${i})">BORRAR</button></li>`).join('')
     : '<li>Nadie registrado todavía.</li>';
 }
 
@@ -360,16 +383,42 @@ async function captureFaceSamples(preferUnknown) {
     if (!cands.length) continue;
     const big = cands.reduce((m, d) => d.detection.box.area > m.detection.box.area ? d : m);
     samples.push(Array.from(big.descriptor));
+    if (samples.length === 2) lastFacePhoto = cropFacePhoto(video, big.detection.box);   // foto para la ficha
   }
   return samples;
 }
 
+// Recorta la cara del video (con margen) en una imagen pequeña para la ficha
+let lastFacePhoto = null;
+function cropFacePhoto(video, box) {
+  try {
+    const m = 0.45;
+    const x = Math.max(0, box.x - box.width * m), y = Math.max(0, box.y - box.height * m * 1.2);
+    const w = Math.min(video.videoWidth - x, box.width * (1 + 2 * m)), h = Math.min(video.videoHeight - y, box.height * (1 + 2.2 * m));
+    const c = document.createElement('canvas'); c.width = 180; c.height = 220;
+    const ctx = c.getContext('2d');
+    const r = Math.max(180 / w, 220 / h);
+    ctx.drawImage(video, x, y, w, h, (180 - w * r) / 2, (220 - h * r) / 2, w * r, h * r);
+    return c.toDataURL('image/jpeg', 0.72);
+  } catch (e) { return null; }
+}
+
+function storeFaces() {
+  try { localStorage.setItem('kitt_faces', JSON.stringify(knownFaces)); }
+  catch (e) { console.error("No se pudo guardar las caras:", e); }
+}
+
 function saveFace(name, samples) {
   const existing = knownFaces.find(f => f.name.toLowerCase() === name.toLowerCase());
-  if (existing) existing.descriptors.push(...samples);
-  else knownFaces.push({ name, descriptors: samples });
-  try { localStorage.setItem('kitt_faces', JSON.stringify(knownFaces)); }
-  catch (e) { console.error("No se pudo guardar la cara:", e); }
+  if (existing) {
+    existing.descriptors.push(...samples);
+    if (lastFacePhoto) existing.photo = lastFacePhoto;
+  } else {
+    knownFaces.push({ name, descriptors: samples, photo: lastFacePhoto, created: Date.now(), info: [], seen: 1, lastSeen: Date.now() });
+  }
+  lastFacePhoto = null;
+  if (typeof tripCompanions !== 'undefined') tripCompanions.set(name, Date.now());
+  storeFaces();
   buildMatcher();
   lastGreet[name] = Date.now();   // no saludar enseguida a quien se acaba de registrar
   renderFacesList();
@@ -568,6 +617,14 @@ async function handleFaceDialog(userText) {
 const _processWithKittOriginal = processWithKitt;
 processWithKitt = async function (userText) {
   if (await handleFaceDialog(userText)) return;
+  if (typeof fichaCommand === 'function') {
+    const fc = fichaCommand(userText);
+    if (fc) {
+      chatHistory.push({ role: "user", parts: [{ text: userText }] }, { role: "model", parts: [{ text: fc }] });
+      kittReply(fc);
+      return;
+    }
+  }
   const rr = respuestaRostros(normalizar(userText));
   if (rr) {
     chatHistory.push({ role: "user", parts: [{ text: userText }] }, { role: "model", parts: [{ text: rr }] });
