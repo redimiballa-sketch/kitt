@@ -150,27 +150,83 @@ async function pickPhoneContacts() {
   } catch (e) { msg.innerText = "No se pudo abrir la agenda: " + e.message; }
 }
 
-// ---------- Importar archivo .vcf (Google Contactos / iPhone / Outlook) ----------
-function importVcf(file) {
-  const msg = document.getElementById('ct-msg');
-  if (!file) return;
-  const rd = new FileReader();
-  rd.onload = () => {
-    const texto = String(rd.result).replace(/\r?\n[ \t]/g, '');     // líneas dobladas
-    let n = 0;
-    for (const tarjeta of texto.split(/BEGIN:VCARD/i).slice(1)) {
-      const fn = (tarjeta.match(/^FN[^:\n]*:(.*)$/mi) || [])[1];
-      const ns = (tarjeta.match(/^N[^:\n]*:(.*)$/mi) || [])[1];
-      const tels = [...tarjeta.matchAll(/^TEL([^:\n]*):(.*)$/gmi)];
-      const cel = tels.find(x => /cell|mobile|celular/i.test(x[1])) || tels[0];
-      let nombre = (fn || (ns ? ns.split(';').filter(Boolean).reverse().join(' ') : '')).trim();
-      nombre = nombre.replace(/\\,/g, ',').replace(/\\;/g, ';');
-      if (cel && addContact(nombre, cel[2].trim())) n++;
+// ---------- Importar archivo .vcf (Google Contactos / Android / iPhone / Outlook) ----------
+// Acepta vCard 2.1 (Android, con QUOTED-PRINTABLE), 3.0 y 4.0 (Google: "item1.TEL"), y archivos .csv de Google.
+function decodeQP(v) {
+  const bytes = [];
+  v = v.replace(/=\r?\n/g, '');
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] === '=' && /^[0-9A-F]{2}$/i.test(v.substr(i + 1, 2))) { bytes.push(parseInt(v.substr(i + 1, 2), 16)); i += 2; }
+    else { const e = new TextEncoder().encode(v[i]); for (const x of e) bytes.push(x); }
+  }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes)); }
+  catch (e) { return new TextDecoder('windows-1252').decode(new Uint8Array(bytes)); }
+}
+function parseVcf(texto) {
+  texto = texto.replace(/^\uFEFF/, '')
+               .replace(/=\r?\n/g, '')                  // saltos suaves de quoted-printable
+               .replace(/\r?\n[ \t]/g, '');             // líneas dobladas
+  const out = [];
+  for (const tarjeta of texto.split(/BEGIN:VCARD/i).slice(1)) {
+    let fn = '', n = '', tels = [];
+    for (let linea of tarjeta.split(/\r?\n/)) {
+      const i = linea.indexOf(':');
+      if (i < 0) continue;
+      let clave = linea.slice(0, i).replace(/^item\d+\./i, '');
+      let valor = linea.slice(i + 1);
+      if (/ENCODING=QUOTED-PRINTABLE/i.test(clave)) valor = decodeQP(valor);
+      valor = valor.replace(/\\,/g, ',').replace(/\;/g, ';').replace(/\\n/gi, ' ').trim();
+      const tipo = clave.split(';')[0].toUpperCase();
+      if (tipo === 'FN') fn = valor;
+      else if (tipo === 'N') n = valor.split(';').slice(0, 2).filter(Boolean).reverse().join(' ');
+      else if (tipo === 'TEL') tels.push({ k: clave, v: valor.replace(/^tel:/i, '') });
     }
-    saveContacts();
-    msg.innerText = `✔ ${n} contacto(s) importado(s) del archivo.`;
-  };
-  rd.readAsText(file);
+    const cel = tels.find(x => /cell|mobile|celular|movil/i.test(x.k)) || tels[0];
+    if (!cel) continue;
+    out.push({ name: (fn || n || cel.v).trim(), phone: cel.v });
+  }
+  return out;
+}
+function parseCsv(texto) {
+  const filas = texto.replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map(l => {
+    const r = []; let cur = '', q = false;
+    for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { r.push(cur); cur = ''; } else cur += ch; }
+    r.push(cur); return r;
+  });
+  if (filas.length < 2) return [];
+  const cab = filas[0].map(x => x.toLowerCase());
+  const idx = re => cab.findIndex(x => re.test(x));
+  const iNom = idx(/^(name|nombre)$/), iFirst = idx(/^(first name|nombre)$/), iLast = idx(/^(last name|apellido)/);
+  const iTel = cab.map((x, i) => /phone.*value|tel[eé]fono.*valor|^phone|^tel/.test(x) ? i : -1).filter(i => i >= 0);
+  return filas.slice(1).map(f => {
+    const nombre = (iNom >= 0 && f[iNom]) || [f[iFirst], f[iLast]].filter(Boolean).join(' ');
+    const tel = iTel.map(i => f[i] || '').find(v => v.replace(/\D/g, '').length >= 7) || '';
+    return { name: (nombre || tel).trim(), phone: tel.split(':::')[0].trim() };
+  }).filter(c => c.phone);
+}
+function importVcf(files) {
+  const msg = document.getElementById('ct-msg');
+  const lista = files && files.length !== undefined ? [...files] : (files ? [files] : []);
+  if (!lista.length) return;
+  msg.innerText = 'Leyendo archivo...';
+  let total = 0, leidos = 0, hallados = 0;
+  for (const file of lista) {
+    const rd = new FileReader();
+    rd.onload = () => {
+      const texto = String(rd.result);
+      const cs = /BEGIN:VCARD/i.test(texto) ? parseVcf(texto) : parseCsv(texto);
+      hallados += cs.length;
+      for (const c of cs) if (addContact(c.name, c.phone)) total++;
+      if (++leidos === lista.length) {
+        saveContacts();
+        msg.innerText = total ? `✔ ${total} contacto(s) importado(s).`
+          : (hallados ? `El archivo tiene ${hallados} contactos pero ninguno con número válido.` : `No encontré contactos en "${lista[0].name}". ¿Es el archivo .vcf que descargaste?`);
+        if (typeof speak === 'function') speak(total ? `Listo, David. Importé ${total} contactos.` : 'No pude leer contactos de ese archivo, David.');
+      }
+    };
+    rd.onerror = () => { msg.innerText = 'No se pudo leer el archivo.'; };
+    rd.readAsText(file);
+  }
 }
 
 // ---------- Ventana de contactos ----------
@@ -183,8 +239,8 @@ function buildContactsModal() {
     <p class="note">Se guardan solo en este aparato. Di por ejemplo: "KITT, mándale a mamá que llego en 10 minutos".</p>
     <p>
       <button onclick="pickPhoneContacts()">ELEGIR DEL TELÉFONO</button>
-      <button onclick="document.getElementById('ct-file').click()">IMPORTAR .VCF</button>
-      <input type="file" id="ct-file" accept=".vcf,text/vcard,text/x-vcard" style="display:none" onchange="importVcf(this.files[0]); this.value=''">
+      <button onclick="document.getElementById('ct-file').click()">IMPORTAR .VCF / .CSV</button>
+      <input type="file" id="ct-file" multiple style="display:none" onchange="importVcf(this.files); this.value=''">
     </p>
     <p class="ct-add">
       <input id="ct-name" placeholder="Nombre">
