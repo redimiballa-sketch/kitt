@@ -18,9 +18,29 @@ function startGps() {
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
+// ---------- Velocidad ----------
+// El GPS normalmente entrega la velocidad medida (efecto Doppler, muy precisa).
+// Si el navegador no la da, se calcula con la distancia entre dos posiciones y el tiempo.
+let prevFix = null;            // { lat, lon, t, acc }
+const SPEED_MAX_AGE_MS = 8000; // una velocidad de hace más de 8 s ya no sirve
+
 function onPosition(pos) {
-  const { latitude: lat, longitude: lon, speed } = pos.coords;
-  gps = { lat, lon, speedKmh: speed != null ? Math.round(speed * 3.6) : null, time: Date.now() };
+  const { latitude: lat, longitude: lon, speed, accuracy } = pos.coords;
+  const t = pos.timestamp || Date.now();
+  let kmh = (speed != null && !isNaN(speed) && speed >= 0) ? speed * 3.6 : null;
+  let fuente = kmh != null ? 'gps' : null;
+  if (kmh == null && prevFix) {
+    const dt = (t - prevFix.t) / 1000;
+    const d = distanceKm(prevFix.lat, prevFix.lon, lat, lon) * 1000;   // metros
+    // Solo si pasó al menos 1 s y el error del GPS es pequeño comparado con lo recorrido
+    if (dt >= 1 && dt <= 30 && (accuracy || 0) + (prevFix.acc || 0) < Math.max(d, 15)) {
+      kmh = d / dt * 3.6; fuente = 'calculada';
+    } else if (dt >= 1 && dt <= 30 && d < 3) { kmh = 0; fuente = 'calculada'; }
+  }
+  if (kmh != null && kmh < 2) kmh = 0;          // parado: el GPS "baila" un poco
+  prevFix = { lat, lon, t, acc: accuracy };
+  gps = { lat, lon, speedKmh: kmh != null ? Math.round(kmh) : null, speedSource: fuente,
+          accuracy: accuracy != null ? Math.round(accuracy) : null, time: Date.now() };
   updateGpsLabel();
 
   // Nombre del lugar: cada 2 minutos o al moverse ~300 m
@@ -36,10 +56,27 @@ function onPosition(pos) {
   refreshWeatherIfNeeded(15);
 }
 
+function speedFresh() {
+  return gps && gps.speedKmh != null && Date.now() - gps.time < SPEED_MAX_AGE_MS;
+}
+
+// Respuesta inmediata a "¿a qué velocidad vamos?" (sin preguntarle a Gemini)
+function speedAnswer(t) {
+  if (!/\b(velocidad|km por hora|kilometros por hora|kilometros|que tan rapido|a cuanto (vamos|voy|estamos|ando)|cuanto (voy|vamos|marca)|que rapido)\b/.test(t)) return null;
+  if (/\b(limite|maxima|permitida)\b/.test(t)) return null;   // eso no lo sabe el GPS: que responda Gemini
+  if (!gps || Date.now() - gps.time > SPEED_MAX_AGE_MS)
+    return "Me temo que no tengo señal de GPS reciente, David, así que no puedo medir la velocidad en este momento.";
+  if (gps.speedKmh == null)
+    return "Todavía estoy midiendo, David. Dame un par de segundos de movimiento y te digo la velocidad.";
+  if (gps.speedKmh === 0) return "Estamos detenidos, David.";
+  const aprox = gps.speedSource === 'calculada' ? 'aproximadamente ' : '';
+  return `Vamos a ${aprox}${gps.speedKmh} kilómetros por hora, David.`;
+}
+
 function updateGpsLabel() {
   const el = document.getElementById('gps-info');
   if (!el || !gps) return;
-  const vel = gps.speedKmh != null ? `${gps.speedKmh} KM/H` : "";
+  const vel = speedFresh() ? `${gps.speedKmh} KM/H` : "";
   const lugar = placeName ? placeName.split(',')[0].toUpperCase() : "GPS ACTIVO";
   el.innerText = [lugar, vel].filter(Boolean).join(" · ");
 }
@@ -147,6 +184,7 @@ function updateClockLabel() {
   el.innerText = hora + temp;
 }
 setInterval(updateClockLabel, 10000);
+setInterval(() => { if (gps) updateGpsLabel(); }, 3000);   // quitar la velocidad vieja del encabezado
 setInterval(() => refreshWeatherIfNeeded(15), 60000);   // revisa cada minuto; descarga cada 15 min
 updateClockLabel();
 refreshWeatherIfNeeded(15);
@@ -156,7 +194,8 @@ function travelInfo() {
   const partes = [];
   if (gps) {
     partes.push(`UBICACIÓN ACTUAL DEL AUTO: ${placeName || "desconocida"} (lat ${gps.lat.toFixed(5)}, lon ${gps.lon.toFixed(5)}).`);
-    if (gps.speedKmh != null) partes.push(`VELOCIDAD ACTUAL: ${gps.speedKmh} km/h.`);
+    if (speedFresh()) partes.push(`VELOCIDAD ACTUAL (GPS, hace menos de 8 s): ${gps.speedKmh} km/h.`);
+    else partes.push("VELOCIDAD: no hay dato reciente del GPS; si David pregunta, dilo y no inventes.");
   } else {
     partes.push("UBICACIÓN: el GPS no está disponible ahora.");
   }

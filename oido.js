@@ -125,8 +125,10 @@ async function earFinish(sr) {
     const text = await earTranscribe(wav);
     earState = 'idle';
     if (!text) { earStatus("ESCUCHANDO · OÍDO FUERTE"); return; }
-    document.getElementById('transcript').innerText = `David: "${text}"`;
-    await processWithKitt(text);
+    const userText = typeof wakeFilter === 'function' ? wakeFilter(text) : text;
+    if (userText === null) return;           // no dijo "KITT"
+    document.getElementById('transcript').innerText = `David: "${userText}"`;
+    await processWithKitt(userText);
   } catch (e) {
     console.warn("No se pudo entender el audio:", e);
     earState = 'idle';

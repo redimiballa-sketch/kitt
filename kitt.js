@@ -99,6 +99,7 @@ function localAnswer(userText) {
   const t = sinTildes(userText);
   if (/\b(que hora(s)? (es|son|tienes)|dime la hora|la hora por favor|me das la hora)\b/.test(t)) return `David, ${horaHablada().charAt(0).toLowerCase() + horaHablada().slice(1)}.`;
   if (/\b(que fecha|que dia es hoy|a cuantos estamos|que dia estamos)\b/.test(t)) return `David, hoy es ${fechaHablada()}.`;
+  if (typeof speedAnswer === 'function') { const v = speedAnswer(t); if (v) return v; }
   return null;
 }
 function esPreguntaClima(userText) {
@@ -128,6 +129,7 @@ function startListening() {
 
 // Se llama cuando KITT termina de hablar
 function afterSpeech() {
+  lastSpokeAt = Date.now();
   updateTalkButton();
   if (autoMode) setTimeout(startListening, 400);
 }
@@ -139,10 +141,49 @@ recognition.onstart = () => {
 };
 
 recognition.onresult = async (event) => {
-  const userText = event.results[0][0].transcript;
+  const heard = event.results[0][0].transcript;
+  const userText = wakeFilter(heard);
+  if (userText === null) return;           // no dijo "KITT": se ignora y sigue escuchando
   document.getElementById('transcript').innerText = `David: "${userText}"`;
   await processWithKitt(userText);
 };
+
+// ===== PALABRA DE ACTIVACIÓN "KITT" =====
+// Si está activada, KITT solo responde cuando la frase incluye "KITT"
+// (o justo después de que él habló, para seguir la conversación sin repetir su nombre).
+let wakeWordOn = localStorage.getItem('kitt_wake') === 'on';
+let lastSpokeAt = 0;
+const WAKE_FOLLOWUP_MS = 12000;
+const WAKE_RE = /\b(?:oye\s+|hola\s+|hey\s+|ok\s+|okey\s+)?(?:k|c|qu)i(?:t|tt|d|ss|te)s?\b[,.!]?\s*/i;
+
+function wakeFilter(text) {
+  if (!wakeWordOn) return text;
+  const t = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const tieneNombre = WAKE_RE.test(t);
+  const seguimiento = Date.now() - lastSpokeAt < WAKE_FOLLOWUP_MS;
+  const dialogoCara = typeof pendingFace !== 'undefined' && pendingFace;
+  if (!tieneNombre && !seguimiento && !dialogoCara) {
+    document.getElementById('status').innerText = 'DI "KITT" PARA HABLARME';
+    console.log('Ignorado (sin "KITT"):', text);
+    return null;
+  }
+  // Quitar el nombre del principio: "Oye KITT, pon música" -> "pon música"
+  const limpio = text.replace(/^\s*(?:oye\s+|hola\s+|hey\s+|ok\s+|okey\s+)?(?:k|c|qu)i(?:t|tt|d|ss|te)s?\b[,.!]?\s*/i, '').trim();
+  return limpio || text;
+}
+
+function toggleWakeWord() {
+  wakeWordOn = !wakeWordOn;
+  localStorage.setItem('kitt_wake', wakeWordOn ? 'on' : 'off');
+  updateWakeButton();
+  document.getElementById('status').innerText = wakeWordOn ? 'SOLO RESPONDO SI DICES "KITT"' : 'RESPONDO A TODO';
+}
+function updateWakeButton() {
+  const b = document.getElementById('btn-wake');
+  if (!b) return;
+  b.classList.toggle('on', wakeWordOn);
+  b.innerHTML = wakeWordOn ? 'SOLO<br>"KITT"' : 'RESP.<br>TODO';
+}
 
 recognition.onerror = (event) => {
   isListening = false;
@@ -725,6 +766,7 @@ function toggleVoiceType() {
   voiceType = { rapida: 'kitt', kitt: 'local', local: 'rapida' }[voiceType] || 'kitt';
   localStorage.setItem('kitt_voice_type', voiceType);
   updateVoiceTypeButton();
+updateWakeButton();
   document.getElementById('status').innerText = { rapida: "VOZ RÁPIDA ACTIVADA", kitt: "VOZ KITT ACTIVADA", local: "VOZ LOCAL ACTIVADA" }[voiceType];
   if (voiceType === 'local' && typeof loadPiper === 'function') loadPiper().catch(() => {});
 }
