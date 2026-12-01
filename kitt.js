@@ -664,12 +664,12 @@ async function fetchTtsModel(text, model) {
 }
 
 // Reproduce un audio con el efecto de "computadora del auto" y mueve las luces
-async function playBuffer(buffer) {
+async function playBuffer(buffer, rateOverride) {
   await audioCtx.resume();
   return new Promise(resolve => {
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = MODES[kittMode].rate >= 1.05 ? 1.04 : 1.0;
+    src.playbackRate.value = rateOverride || (MODES[kittMode].rate >= 1.05 ? 1.04 : 1.0);
 
     const highpass = audioCtx.createBiquadFilter();   // quita graves (parlante del tablero)
     highpass.type = 'highpass'; highpass.frequency.value = 160;

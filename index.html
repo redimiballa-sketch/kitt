@@ -284,7 +284,7 @@
   </div>
 
   <div class="header">
-    <div>SISTEMA: K.I.T.T. v15</div>
+    <div>SISTEMA: K.I.T.T. v16</div>
     <div id="clock-info">--:--</div>
     <div id="gps-info">GPS EN ESPERA</div>
     <div id="mem-count">MEMORIAS: 0</div>
@@ -350,11 +350,11 @@
     <button id="btn-cam" onclick="toggleCamera()">CÁMARA</button>
     <button onclick="toggleFacesModal()">CARAS</button>
     <button onclick="toggleMemoryModal()">VER MEMORIA</button>
-    <button onclick="toggleEarModal()">MICRÓFONO</button>
+    <button onclick="toggleEarModal()">MICRÓFONO / VOZ</button>
   </div>
 
   <div id="ear-box">
-    <h3>AJUSTES DEL OÍDO</h3>
+    <h3>AJUSTES DEL OÍDO Y LA VOZ</h3>
     <p class="note">Para el carro activa <b>OÍDO FUERTE</b>: KITT amplifica el micrófono, quita el ruido del motor y entiende con Gemini. Así no tienes que gritar.</p>
     <p><button onclick="toggleEarMode()">CAMBIAR OÍDO NORMAL / FUERTE</button></p>
     <p>Micrófono:<br><select id="mic-select" onchange="chooseMic(this.value)"></select></p>
@@ -364,6 +364,13 @@
       <input type="range" id="ear-sens" min="1.4" max="4.2" step="0.2" oninput="setEarSens(this.value)"><br>
       <span class="note">Si KITT se activa con la radio o el ruido, muévelo a la derecha. Si no te oye, a la izquierda.</span></p>
     <p class="note">Habla normal y mira la barra roja bajo el estado: cuando hablas debe pasar la raya blanca y ponerse verde.</p>
+    <h3>VOZ LOCAL (sin límites)</h3>
+    <p>Voz:<br><select id="piper-voice" onchange="choosePiperVoice(this.value)"></select><br>
+      <span class="note">Al cambiar de voz se descarga una vez (unos 60 MB).</span></p>
+    <p>Tono: <span id="piper-rate-val"></span><br>
+      <input type="range" id="piper-rate" min="0.82" max="1" step="0.02" oninput="setPiperRate(this.value)"><br>
+      <span class="note">Hacia la izquierda: más grave y pausada.</span></p>
+    <p><button onclick="testPiperVoice()">PROBAR VOZ</button></p>
     <button onclick="toggleEarModal()">CERRAR</button>
   </div>
 
@@ -406,10 +413,10 @@
     <div id="music-player"></div>
   </div>
 
-  <script src="kitt.js?v=15"></script>
-  <script src="camara.js?v=15"></script>
-  <script src="viaje.js?v=15"></script>
-  <script src="oido.js?v=15"></script>
-  <script src="vozlocal.js?v=15"></script>
+  <script src="kitt.js?v=16"></script>
+  <script src="camara.js?v=16"></script>
+  <script src="viaje.js?v=16"></script>
+  <script src="oido.js?v=16"></script>
+  <script src="vozlocal.js?v=16"></script>
 </body>
 </html>

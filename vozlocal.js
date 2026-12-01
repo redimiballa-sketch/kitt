@@ -6,11 +6,21 @@
 // =====================================================================
 
 const PIPER_LIB = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm';
-// Voces de hombre en español, en orden de preferencia (se usa la primera que exista)
-const PIPER_VOICES = ['es_MX-ald-medium', 'es_MX-claude-high', 'es_ES-davefx-medium', 'es_ES-carlfm-x_low', 'es_ES-sharvard-medium'];
+// Voces de hombre en español. La primera es la más adulta/seria (estilo mayordomo).
+const PIPER_VOICES = ['es_ES-davefx-medium', 'es_MX-claude-high', 'es_MX-ald-medium', 'es_ES-carlfm-x_low', 'es_ES-sharvard-medium'];
+const PIPER_VOICE_NAMES = {
+  'es_ES-davefx-medium': 'Hombre adulto, España (mayordomo)',
+  'es_MX-claude-high': 'Hombre adulto, México',
+  'es_MX-ald-medium': 'Hombre joven, México',
+  'es_ES-carlfm-x_low': 'Hombre, España (ligera, más rápida)',
+  'es_ES-sharvard-medium': 'España (otra)'
+};
 
 let piperTts = null;
-let piperVoiceId = localStorage.getItem('kitt_piper_voice') || null;
+// (clave nueva: la primera prueba usó la voz joven; ahora por defecto la de mayordomo)
+let piperVoiceId = localStorage.getItem('kitt_piper_voice2') || PIPER_VOICES[0];
+// Tono: < 1 = más grave y pausado (más "mayordomo"). 0.92 por defecto.
+let piperRate = parseFloat(localStorage.getItem('kitt_piper_rate') || '0.92');
 let piperReady = false;
 let piperLoading = null;
 
@@ -34,7 +44,8 @@ function loadPiper() {
       piperVoiceId = PIPER_VOICES.find(v => !disponibles.length || disponibles.includes(v))
         || disponibles.find(v => v.startsWith('es_')) || PIPER_VOICES[0];
     }
-    localStorage.setItem('kitt_piper_voice', piperVoiceId);
+    localStorage.setItem('kitt_piper_voice2', piperVoiceId);
+    fillPiperSelect();
 
     // Descargar la voz (solo la primera vez; luego queda guardada en el aparato)
     let guardadas = [];
@@ -81,10 +92,46 @@ async function speakPiper(text) {
     const buf = await next;
     if (i + 1 < pieces.length) { next = piperBuffer(pieces[i + 1]); next.catch(() => {}); }
     if (myToken !== speechToken) return;
-    await playBuffer(buf);
+    await playBuffer(buf, piperRate);
   }
   if (myToken === speechToken) finishSpeaking();
 }
 
 // Si la voz local está elegida, prepararla apenas se abre KITT
 if (localStorage.getItem('kitt_voice_type') === 'local') setTimeout(() => loadPiper().catch(() => {}), 1500);
+
+// ---------- Ajustes de la voz local (en la ventana MICRÓFONO / VOZ) ----------
+function fillPiperSelect() {
+  const sel = document.getElementById('piper-voice');
+  if (!sel) return;
+  sel.innerHTML = PIPER_VOICES.map(v => `<option value="${v}">${PIPER_VOICE_NAMES[v] || v}</option>`).join('');
+  sel.value = piperVoiceId;
+  const r = document.getElementById('piper-rate');
+  if (r) { r.value = piperRate; updatePiperRateLabel(); }
+}
+
+function choosePiperVoice(v) {
+  if (v === piperVoiceId) return;
+  piperVoiceId = v;
+  localStorage.setItem('kitt_piper_voice2', v);
+  piperReady = false; piperLoading = null;          // descargar/preparar la nueva voz
+  loadPiper().then(() => testPiperVoice()).catch(() => {});
+}
+
+function setPiperRate(v) {
+  piperRate = parseFloat(v);
+  localStorage.setItem('kitt_piper_rate', v);
+  updatePiperRateLabel();
+}
+function updatePiperRateLabel() {
+  const el = document.getElementById('piper-rate-val');
+  if (!el) return;
+  el.innerText = piperRate <= 0.86 ? 'MUY GRAVE' : piperRate <= 0.9 ? 'GRAVE' : piperRate <= 0.95 ? 'MAYORDOMO' : piperRate < 1 ? 'CASI NORMAL' : 'NORMAL';
+}
+
+function testPiperVoice() {
+  if (isSpeaking) return;
+  isSpeaking = true;
+  speakPiper("Buenas tardes, David. Soy K.I.T.T. ¿En qué puedo servirle hoy?").catch(() => { isSpeaking = false; });
+}
+setTimeout(fillPiperSelect, 0);
