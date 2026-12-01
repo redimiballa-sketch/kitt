@@ -64,6 +64,7 @@ function speedFresh() {
 function speedAnswer(t) {
   if (!/\b(velocidad|km por hora|kilometros por hora|kilometros|que tan rapido|a cuanto (vamos|voy|estamos|ando)|cuanto (voy|vamos|marca)|que rapido)\b/.test(t)) return null;
   if (/\b(limite|maxima|permitida)\b/.test(t)) return null;   // eso no lo sabe el GPS: que responda Gemini
+  if (typeof showSpeedHud === 'function') showSpeedHud();
   if (!gps || Date.now() - gps.time > SPEED_MAX_AGE_MS)
     return "Me temo que no tengo señal de GPS reciente, David, así que no puedo medir la velocidad en este momento.";
   if (gps.speedKmh == null)
@@ -626,3 +627,115 @@ setInterval(() => {
   const ocupado = (typeof isListening !== 'undefined' && isListening) || (typeof isSpeaking !== 'undefined' && isSpeaking);
   setMusicVolume(ocupado ? 15 : 100);
 }, 300);
+
+// =====================================================================
+//  VELOCÍMETRO EN PANTALLA (estilo HUD de Knight Rider 2008)
+//  Aparece al preguntar la velocidad, se actualiza en vivo y se cierra solo.
+// =====================================================================
+const HUD_MAX_KMH = 200;
+let hudTimer = null, hudClose = null;
+
+function hudAngle(kmh) {            // 0 km/h = -135°, 200 km/h = +135°
+  return -135 + Math.min(HUD_MAX_KMH, Math.max(0, kmh)) / HUD_MAX_KMH * 270;
+}
+
+function buildSpeedDial() {
+  const cx = 150, cy = 150;
+  const pt = (a, r) => { const t = (a - 90) * Math.PI / 180; return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; };
+  const arc = (a1, a2, r) => { const [x1, y1] = pt(a1, r), [x2, y2] = pt(a2, r); return `M${x1} ${y1} A${r} ${r} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${x2} ${y2}`; };
+  let ticks = '';
+  for (let v = 0; v <= HUD_MAX_KMH; v += 5) {
+    const a = hudAngle(v), major = v % 20 === 0;
+    const [x1, y1] = pt(a, major ? 102 : 110), [x2, y2] = pt(a, 118);
+    ticks += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#e8eef5" stroke-width="${major ? 3 : 1.5}" opacity="${major ? .95 : .6}"/>`;
+    if (major) { const [tx, ty] = pt(a, 86); ticks += `<text x="${tx}" y="${ty + 4}" text-anchor="middle" font-size="12" fill="#e8eef5" opacity=".85">${v}</text>`; }
+  }
+  return `<svg viewBox="0 0 300 300" class="hud-dial">
+    <path d="${arc(-135, 135, 132)}" stroke="rgba(235,240,248,.55)" stroke-width="16" fill="none"/>
+    <path d="${arc(hudAngle(160), 135, 132)}" stroke="#d81e2a" stroke-width="16" fill="none"/>
+    ${ticks}
+    <g id="hud-needle" style="transform-origin:150px 150px;transform:rotate(-135deg);transition:transform .6s cubic-bezier(.3,1.4,.5,1)">
+      <line x1="150" y1="158" x2="150" y2="38" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <circle cx="150" cy="150" r="7" fill="#fff"/>
+  </svg>`;
+}
+
+function showSpeedHud() {
+  closeSpeedHud();
+  const el = document.createElement('div');
+  el.id = 'speed-hud';
+  el.onclick = closeSpeedHud;
+  el.innerHTML = `
+    <div class="hud-wrap">
+      <div class="hud-gauge">
+        ${buildSpeedDial()}
+        <div class="hud-read"><b id="hud-num">0.0</b><small>KM/H</small><span>VELOCIDAD</span></div>
+        <div class="hud-mini"><i></i><i></i><i></i></div>
+      </div>
+      <div class="hud-side">
+        <div class="hud-banner"><span>PRECISIÓN GPS</span><b id="hud-acc">--</b></div>
+        <div class="hud-banner hud-b2"><span>UBICACIÓN</span><b id="hud-place">--</b></div>
+        <div class="hud-warn" id="hud-warn"></div>
+      </div>
+    </div>
+    <div class="hud-floor"></div>`;
+  document.body.appendChild(el);
+  updateSpeedHud();
+  hudTimer = setInterval(updateSpeedHud, 500);
+  hudClose = setTimeout(closeSpeedHud, 9000);
+}
+
+function updateSpeedHud() {
+  const fresh = typeof speedFresh === 'function' && speedFresh();
+  const kmh = fresh ? gps.speedKmh : 0;
+  const needle = document.getElementById('hud-needle');
+  if (!needle) return;
+  needle.style.transform = `rotate(${hudAngle(kmh)}deg)`;
+  document.getElementById('hud-num').innerText = fresh ? kmh.toFixed(1) : '--.-';
+  document.getElementById('hud-acc').innerText = gps && gps.accuracy != null ? `±${gps.accuracy} m` : '--';
+  document.getElementById('hud-place').innerText = (placeName ? placeName.split(',')[0] : 'DESCONOCIDA').toUpperCase();
+  const warn = document.getElementById('hud-warn');
+  const reciente = gps && Date.now() - gps.time < SPEED_MAX_AGE_MS;
+  const msg = !reciente ? 'SIN SEÑAL GPS' : !fresh ? 'MIDIENDO...' : kmh >= 100 ? 'VELOCIDAD ALTA' : '';
+  warn.innerText = msg;
+  warn.style.display = msg ? 'inline-block' : 'none';
+}
+
+function closeSpeedHud() {
+  clearInterval(hudTimer); clearTimeout(hudClose);
+  const el = document.getElementById('speed-hud');
+  if (el) el.remove();
+}
+
+(function () {
+  const css = `
+  #speed-hud { position: fixed; inset: 0; z-index: 38; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(20,30,45,.9), rgba(0,0,0,.97)); animation: hudIn .35s ease-out; cursor: pointer; }
+  @keyframes hudIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+  .hud-wrap { display: flex; align-items: center; gap: clamp(14px, 4vw, 48px); flex-wrap: wrap; justify-content: center; font-family: 'Arial Black', Arial, sans-serif; }
+  .hud-gauge { position: relative; width: clamp(220px, 42vw, 380px); aspect-ratio: 1; }
+  .hud-dial { width: 100%; height: 100%; filter: drop-shadow(0 0 6px rgba(255,255,255,.25)); }
+  .hud-dial text { font-family: Arial, sans-serif; }
+  .hud-read { position: absolute; left: -4%; bottom: 14%; background: linear-gradient(#2d5f9e, #1d3f73); border: 2px solid #9cc8ff;
+    padding: 4px 14px 6px; color: #fff; line-height: .95; box-shadow: 0 0 18px rgba(60,140,255,.45); }
+  .hud-read b { font-size: clamp(34px, 7.5vw, 64px); letter-spacing: -1px; }
+  .hud-read small { font-size: clamp(11px, 1.8vw, 15px); margin-left: 4px; vertical-align: top; opacity: .9; }
+  .hud-read span { display: block; font-size: clamp(14px, 2.6vw, 24px); letter-spacing: 1px; }
+  .hud-mini { position: absolute; left: 0; bottom: -2%; width: 16%; height: 18%; background: rgba(40,110,200,.6); border: 1px solid #9cc8ff;
+    display: flex; align-items: flex-end; justify-content: space-around; padding: 4px; }
+  .hud-mini i { width: 18%; background: #cfe6ff; animation: hudEq 1s ease-in-out infinite alternate; }
+  .hud-mini i:nth-child(1) { height: 70%; } .hud-mini i:nth-child(2) { height: 40%; animation-delay: .3s; } .hud-mini i:nth-child(3) { height: 55%; animation-delay: .6s; }
+  @keyframes hudEq { from { opacity: .4; } to { opacity: 1; } }
+  .hud-side { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  .hud-banner { display: flex; align-items: stretch; transform: skewX(-12deg); box-shadow: 0 0 12px rgba(216,30,42,.4); }
+  .hud-banner span { background: linear-gradient(#e9e2e2, #b9adad); color: #7a1018; padding: 6px 14px; font-size: clamp(12px, 2vw, 18px); letter-spacing: 1px; }
+  .hud-banner b { background: #b3151f; color: #fff; padding: 2px 14px; font-size: clamp(20px, 4vw, 38px); font-family: Arial, sans-serif; font-weight: 700; }
+  .hud-b2 b { font-size: clamp(12px, 2vw, 18px); display: flex; align-items: center; max-width: 42vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .hud-warn { display: none; border: 3px solid #b3151f; background: #f1e6e6; color: #b3151f; padding: 4px 16px; font-size: clamp(14px, 2.6vw, 24px);
+    transform: skewX(-12deg); animation: hudBlink .8s steps(2) infinite; }
+  @keyframes hudBlink { 50% { opacity: .35; } }
+  .hud-floor { margin-top: 18px; width: min(900px, 92vw); height: 34px; border-top: 3px solid rgba(120,200,255,.7);
+    background: linear-gradient(rgba(60,150,230,.35), transparent); clip-path: polygon(0 0, 30% 0, 33% 40%, 67% 40%, 70% 0, 100% 0, 100% 100%, 0 100%); }`;
+  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+})();
