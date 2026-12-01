@@ -215,8 +215,11 @@ function travelInfo() {
 - Poner música / una canción / un artista / una radio: [ACCION:MUSICA|lo que quiere escuchar]
 - Si pide música EN SPOTIFY (dice "Spotify"): [ACCION:SPOTIFY|canción, artista o playlist]. Dile que toque el botón verde para abrir Spotify.
 - Detener o quitar la música: [ACCION:PARAR_MUSICA|-]
-- Llamar a alguien: [ACCION:LLAMAR|número] solo si conoces el número (por la memoria o porque David lo dijo); si no lo conoces, pídeselo.
+- Llamar a alguien: [ACCION:LLAMAR|Nombre del contacto o número]. Usa el nombre tal como está en CONTACTOS DE KITT; si no está y no sabes el número, pídeselo.
+- Mandar un mensaje de WhatsApp: [ACCION:WHATSAPP|Nombre del contacto o número|texto del mensaje]. Redacta el mensaje corto y natural en primera persona (como si lo escribiera David), díselo a David en tu respuesta y dile que toque el botón verde y luego enviar.
+- Videollamada o llamada por WhatsApp: [ACCION:VIDEOLLAMADA|Nombre del contacto o número]. Abre el chat; David toca el ícono de la cámara. Si el auto va en movimiento, recomienda que la tome el copiloto o detenerse.
 Usa como máximo una acción por respuesta. No menciones la etiqueta en tu respuesta.`);
+  if (typeof contactsInfo === 'function') partes.push(contactsInfo());
   return partes.join("\n  ");
 }
 
@@ -243,7 +246,17 @@ function handleActions(reply) {
       break;
     }
     case 'WAZE':   showActionButton({ url: `https://waze.com/ul?q=${encodeURIComponent(valor)}&navigate=yes`, label: `WAZE: ${valor}` }); break;
-    case 'LLAMAR': showActionButton({ url: `tel:${valor.replace(/[^\d+]/g, '')}`, label: `LLAMAR: ${valor}` }); break;
+    case 'LLAMAR': {
+      const c = typeof findContact === 'function' ? findContact(valor) : null;
+      const num = c ? c.phone : valor.replace(/[^\d+]/g, '');
+      if (!num) { announce(`No tengo el número de ${valor}, David. Dímelo y lo guardo.`); break; }
+      showActionButton({ url: `tel:${num}`, label: `LLAMAR: ${c ? c.name : valor}` });
+      break;
+    }
+    case 'WHATSAPP': case 'VIDEOLLAMADA': {
+      if (typeof whatsappAction === 'function') whatsappAction(tipo, valor);
+      break;
+    }
   }
   return limpio;
 }
