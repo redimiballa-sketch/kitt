@@ -22,6 +22,7 @@ let presentNames = [];      // personas registradas que la cámara ve ahora
 let unknownCount = 0;       // caras que no reconoce
 let lastGreet = {};         // nombre -> hora del último saludo
 let lastCompanionGreet = 0;
+const knownStreak = {};             // nombre -> lecturas seguidas en que la cámara lo reconoce
 const tripCompanions = new Map();   // nombre -> última vez visto en este viaje (aunque la cámara se apague)
 
 const GREET_AGAIN_MIN = 30;     // volver a saludar a la misma persona después de 30 min
@@ -178,7 +179,7 @@ async function startCamera() {
     document.getElementById('btn-cam').innerText = "APAGAR CÁMARA";
     localStorage.setItem('kitt_cam', 'on');
     clearInterval(camTimer);
-    camTimer = setInterval(scanFaces, 1500);
+    camTimer = setInterval(scanFaces, camSession ? 500 : 1500);   // al iniciar: rápido, como Face ID
   } catch (e) {
     console.error("Cámara:", e);
     document.getElementById('status').innerText = "CÁMARA NO DISPONIBLE";
@@ -247,6 +248,8 @@ async function scanFaces() {
     }
     presentNames = [...new Set(names)];
     unknownCount = unknown;
+    for (const n of Object.keys(knownStreak)) if (!presentNames.includes(n)) knownStreak[n] = 0;
+    for (const n of presentNames) knownStreak[n] = (knownStreak[n] || 0) + 1;
 
     document.getElementById('cam-label').innerText =
       dets.length === 0 ? "SIN OCUPANTES DETECTADOS"
@@ -264,20 +267,20 @@ async function scanFaces() {
 function greetPeople(totalFaces) {
   const now = Date.now();
 
-  // 1) Saludar por su nombre a las personas registradas
+  // 1) Saludar por su nombre a las personas registradas (se pone en cola: la cámara
+  //    no tiene que esperar a que KITT termine de hablar para apagarse)
   for (const n of presentNames) {
+    if ((knownStreak[n] || 0) < 2) continue;          // confirmar en 2 lecturas seguidas
     if (!lastGreet[n] || now - lastGreet[n] > GREET_AGAIN_MIN * 60000) {
       const f = knownFaces.find(k => k.name === n);
       const pregunta = f ? preguntaParaConocer(f) : '';
       const saludo = `${saludoHora()}, ${n}. Qué gusto tenerte a bordo.${pregunta ? ' ' + pregunta : ''}`;
-      if (kittSay(saludo)) {
-        lastGreet[n] = now;
-        tripCompanions.set(n, now);
-        if (f) { f.seen = (f.seen || 0) + 1; f.lastSeen = now; if (pregunta) f.askedAt = now; storeFaces(); }
-        chatHistory.push({ role: "user", parts: [{ text: `(La cámara reconoce que ${n} subió al auto.)` }] },
-                         { role: "model", parts: [{ text: saludo }] });
-      }
-      return;
+      lastGreet[n] = now;
+      tripCompanions.set(n, now);
+      if (f) { f.seen = (f.seen || 0) + 1; f.lastSeen = now; if (pregunta) f.askedAt = now; storeFaces(); }
+      chatHistory.push({ role: "user", parts: [{ text: `(La cámara reconoce que ${n} subió al auto.)` }] },
+                       { role: "model", parts: [{ text: saludo }] });
+      if (typeof announce === 'function') announce(saludo); else kittSay(saludo);
     }
   }
 
@@ -305,16 +308,16 @@ function checkCamSessionEnd(totalFaces) {
   if (!camSession || !camStream) return;
   const now = Date.now();
   const s = (now - camSession.start) / 1000;
-  if (pendingFace) { camSession.allKnownSince = 0; return; }      // está preguntando o registrando: esperar
-  if (isSpeaking && s < CAM_SESSION_MAX_S) return;                // dejar terminar el saludo
+  if (pendingFace) return;                                         // está preguntando o registrando: esperar
 
-  // Todos los que se ven son conocidos y ya fueron saludados → apagar a los 4 s
-  const todosConocidos = totalFaces > 0 && unknownCount === 0 &&
-    presentNames.length > 0 && presentNames.every(n => lastGreet[n]);
+  // Como Face ID: apenas reconoce a todos los que ve (confirmado en 2 lecturas), se apaga
+  const todosConocidos = totalFaces > 0 && unknownCount === 0 && presentNames.length > 0 &&
+    presentNames.every(n => (knownStreak[n] || 0) >= 2);
   if (todosConocidos) {
-    if (!camSession.allKnownSince) camSession.allKnownSince = now;
-    if (now - camSession.allKnownSince > 4000) return endCamSession("CÁMARA APAGADA: OCUPANTES RECONOCIDOS");
-  } else camSession.allKnownSince = 0;
+    const el = document.getElementById('cam-label');
+    if (el) el.innerText = "✓ " + presentNames.join(" · ").toUpperCase();
+    return endCamSession("✓ ROSTRO RECONOCIDO: " + presentNames.join(", ").toUpperCase());
+  }
 
   if (totalFaces === 0 && s > CAM_SESSION_EMPTY_S) return endCamSession("CÁMARA APAGADA: NO VI A NADIE");
   if (s > CAM_SESSION_MAX_S) return endCamSession("CÁMARA APAGADA");
@@ -322,6 +325,7 @@ function checkCamSessionEnd(totalFaces) {
 
 function endCamSession(msg) {
   camSession = null;
+  for (const n of Object.keys(knownStreak)) knownStreak[n] = 0;
   stopCamera(false);            // false = la próxima vez que inicies KITT vuelve a encenderse
   if (!isSpeaking && !isProcessing) document.getElementById('status').innerText = msg;
 }
