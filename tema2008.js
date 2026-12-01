@@ -1,0 +1,209 @@
+// =====================================================================
+//  K.I.T.T. - ESTILO 2008 (esfera de voz + tablero rojo)
+//  Selector CLÁSICO / 2008. La esfera se mueve con la voz real:
+//  usa el mismo nivel que ya mueve las luces rojas (setColumnLeds).
+// =====================================================================
+
+let kittTheme = localStorage.getItem('kitt_theme') || '2008';
+let orbTarget = 0;      // nivel que llega de la voz (0..10)
+let orbLevel = 0;       // nivel suavizado
+let orbT = 0;
+
+// Escuchar el nivel de la voz sin tocar el resto del programa
+const _setColumnLeds2008 = setColumnLeds;
+setColumnLeds = function (colIndex, level) {
+  if (colIndex === 1) orbTarget = level;
+  return _setColumnLeds2008(colIndex, level);
+};
+
+function buildOrb() {
+  if (document.getElementById('kitt-orb')) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const wrap = document.createElement('div');
+  wrap.id = 'kitt-orb';
+  wrap.title = 'Tocar para hablar con KITT';
+  wrap.onclick = () => { if (typeof toggleConversation === 'function') toggleConversation(); };
+  wrap.innerHTML = `
+    <svg viewBox="0 0 320 240" aria-label="Voz de KITT">
+      <defs>
+        <radialGradient id="orb-esf" cx="38%" cy="30%" r="72%">
+          <stop offset="0%" stop-color="#4459b8"/>
+          <stop offset="40%" stop-color="#16206a"/>
+          <stop offset="78%" stop-color="#070a26"/>
+          <stop offset="100%" stop-color="#020208"/>
+        </radialGradient>
+        <radialGradient id="orb-dot" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ffd0c8"/>
+          <stop offset="35%" stop-color="#ff3a22"/>
+          <stop offset="100%" stop-color="#b00a00"/>
+        </radialGradient>
+        <filter id="orb-glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="3" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <clipPath id="orb-clip"><circle cx="160" cy="120" r="104"/></clipPath>
+      </defs>
+      <circle cx="160" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
+      <circle cx="160" cy="120" r="104" fill="url(#orb-esf)"/>
+      <g clip-path="url(#orb-clip)">
+        <g id="orb-spec" fill="#ff2a1a" filter="url(#orb-glow)"></g>
+        <rect id="orb-line" x="112" y="119" width="150" height="2" fill="#ff2a1a" opacity=".5"/>
+        <circle id="orb-dotc" cx="100" cy="120" r="13" fill="url(#orb-dot)" filter="url(#orb-glow)"/>
+        <ellipse cx="126" cy="60" rx="56" ry="20" fill="#ffffff" opacity=".10"/>
+        <ellipse cx="200" cy="188" rx="40" ry="10" fill="#6a7cff" opacity=".07"/>
+      </g>
+    </svg>
+    <div id="orb-label">VOICE PATTERN</div>`;
+  const spec = wrap.querySelector('#orb-spec');
+  for (let i = 0; i < 26; i++) {
+    const r = document.createElementNS(NS, 'rect');
+    r.setAttribute('x', 122 + i * 5.4); r.setAttribute('width', 3.2); r.setAttribute('rx', 1.5);
+    r.setAttribute('y', 119); r.setAttribute('height', 2);
+    spec.appendChild(r);
+  }
+  const center = document.querySelector('.center-panel');
+  const mod = document.getElementById('modulator');
+  center.insertBefore(wrap, mod);
+  requestAnimationFrame(animateOrb);
+}
+
+function animateOrb() {
+  requestAnimationFrame(animateOrb);
+  if (kittTheme !== '2008') return;
+  orbT += 0.12;
+  // sube rápido, baja más suave (como un vúmetro)
+  orbLevel += (orbTarget - orbLevel) * (orbTarget > orbLevel ? 0.5 : 0.18);
+  const amp = Math.min(1, orbLevel / 8);
+  const bars = document.querySelectorAll('#orb-spec rect');
+  const N = bars.length;
+  bars.forEach((r, i) => {
+    const caida = Math.pow(1 - i / N, 1.3);
+    const ruido = 0.35 + 0.65 * Math.abs(Math.sin(orbT * 2.1 + i * 0.9) * Math.cos(orbT * 0.7 + i * 0.31));
+    const h = Math.max(2, 78 * amp * caida * ruido);
+    r.setAttribute('y', (120 - h / 2).toFixed(1));
+    r.setAttribute('height', h.toFixed(1));
+  });
+  const dot = document.getElementById('orb-dotc');
+  if (dot) {
+    const escuchando = typeof isListening !== 'undefined' && isListening && amp < 0.05;
+    const base = escuchando ? 12 + 2.5 * Math.sin(orbT * 1.6) : 12 + 1.2 * Math.sin(orbT * 0.35);
+    dot.setAttribute('r', (base + 6 * amp).toFixed(1));
+  }
+  const line = document.getElementById('orb-line');
+  if (line) line.setAttribute('opacity', (0.35 + 0.5 * amp).toFixed(2));
+  const lbl = document.getElementById('orb-label');
+  if (lbl) {
+    const t = amp > 0.05 ? 'VOICE PATTERN' : (typeof isListening !== 'undefined' && isListening ? 'ESCUCHANDO' : 'EN ESPERA');
+    if (lbl.textContent !== t) lbl.textContent = t;
+  }
+}
+
+function injectTheme2008Css() {
+  if (document.getElementById('css-2008')) return;
+  const st = document.createElement('style');
+  st.id = 'css-2008';
+  st.textContent = `
+  #kitt-orb { display: none; flex-direction: column; align-items: center; cursor: pointer; }
+  body.t2008 #kitt-orb { display: flex; }
+  body.t2008 #modulator { display: none !important; }
+  body.t2008 .center-panel.map-open #kitt-orb { display: none; }
+  #kitt-orb svg { width: min(340px, 46vw); height: auto; display: block; }
+  #orb-label { font-size: 12px; letter-spacing: 4px; color: #ff6a60; margin-top: 4px; }
+
+  body.t2008 {
+    background-color: #030000;
+    background-image: linear-gradient(rgba(255,40,30,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,40,30,.07) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  body.t2008 .header { border-bottom: 1px solid #5a0000; align-items: center; }
+  body.t2008 .header > div {
+    background: #ff2a2a; color: #1a0000; padding: 4px 18px; font-weight: bold; letter-spacing: 1px;
+    clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  }
+  body.t2008 .header > div:nth-child(even) { background: #f2f2f2; color: #5a0000; }
+  body.t2008 #clock-info, body.t2008 #gps-info, body.t2008 #mem-count { color: inherit; }
+  body.t2008 .header > div:nth-child(odd) #x, body.t2008 #gps-info { color: #1a0000; }
+  body.t2008 #clock-info { color: #5a0000; }
+  body.t2008 #gps-info { max-width: 40vw; }
+
+  body.t2008 .side-panel {
+    border: 1px solid #ff2a2a; border-radius: 0; background: rgba(20,0,0,.75);
+    clip-path: polygon(0 18px, 18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%);
+  }
+  body.t2008 .side-panel.left { border-right: 1px solid #ff2a2a; }
+  body.t2008 .side-panel.right { border-left: 1px solid #ff2a2a; }
+  body.t2008 button.sq, body.t2008 button.sq.yellow, body.t2008 button.sq.red {
+    width: 84px; background: #120000; color: #ff4a3a; border: 1px solid #a01010; outline: none; border-radius: 0;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  }
+  body.t2008 .side-panel.right button.sq { clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px); }
+  body.t2008 button.sq.on { background: #ff2a2a; color: #1a0000; box-shadow: none; }
+  body.t2008 button.sq.off { filter: none; color: #6a1a1a; border-color: #3a0000; }
+  body.t2008 button.mode { background: #120000; color: #a03030; border: 1px solid #5a0000; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+  body.t2008 button.mode.on { background: #ff2a2a; color: #1a0000; box-shadow: none; }
+  body.t2008 .mode-ind div { background: #2a0000; width: 10px; }
+  body.t2008 .mode-ind div.on { background: #ff2a2a; box-shadow: 0 0 8px #ff2a2a; }
+
+  body.t2008 #status { color: #ff3b30; letter-spacing: 3px; }
+  body.t2008 #transcript { color: #ffb3ad; font-family: Arial, Helvetica, sans-serif; font-size: 16px; }
+  body.t2008 .controls button, body.t2008 #ear-box button, body.t2008 #memory-box button, body.t2008 #faces-box button, body.t2008 #contacts-box button {
+    background: #120000; border: 1px solid #ff2a2a; border-radius: 0;
+    clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  }
+  body.t2008 .controls button:active { background: #ff2a2a; color: #000; }
+  body.t2008 #memory-box, body.t2008 #faces-box, body.t2008 #ear-box, body.t2008 #contacts-box {
+    border: 1px solid #ff2a2a; background: rgba(10,0,0,.96);
+    clip-path: polygon(0 24px, 24px 0, 100% 0, 100% calc(100% - 24px), calc(100% - 24px) 100%, 0 100%);
+  }
+  body.t2008 #text-input { clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); padding: 10px 18px !important; }
+  body.t2008 #nav-panel { border: 1px solid #ff2a2a; clip-path: polygon(0 16px, 16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%); }
+  @media (max-width: 600px) {
+    body.t2008 button.sq, body.t2008 button.sq.yellow, body.t2008 button.sq.red { width: 56px; }
+    body.t2008 .header > div { padding: 3px 10px; font-size: 11px; }
+    body.t2008 .header { flex-wrap: wrap; gap: 6px; }
+    body.t2008 #gps-info { order: 5; flex-basis: 100%; max-width: none; }
+    #kitt-orb svg { width: 50vw; }
+  }`;
+  document.head.appendChild(st);
+}
+
+function applyTheme() {
+  document.body.classList.toggle('t2008', kittTheme === '2008');
+  const b = document.getElementById('btn-theme');
+  if (b) b.innerText = kittTheme === '2008' ? 'ESTILO: 2008' : 'ESTILO: CLÁSICO';
+}
+
+function toggleTheme(force) {
+  kittTheme = force || (kittTheme === '2008' ? 'clasico' : '2008');
+  try { localStorage.setItem('kitt_theme', kittTheme); } catch (e) {}
+  applyTheme();
+}
+
+injectTheme2008Css();
+buildOrb();
+(function addThemeButton() {
+  const controls = document.querySelector('.controls');
+  if (controls && !document.getElementById('btn-theme')) {
+    const b = document.createElement('button');
+    b.id = 'btn-theme';
+    b.onclick = () => toggleTheme();
+    controls.appendChild(b);
+  }
+})();
+applyTheme();
+
+// Orden de voz: "cambia al estilo clásico / estilo 2008"
+const _processWithKitt2008 = processWithKitt;
+processWithKitt = async function (userText) {
+  const t = String(userText || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (/\b(estilo|tema|interfaz|pantalla)\b/.test(t) && /\b(clasico|2008|dos mil ocho|nuevo|moderno|antiguo|viejo)\b/.test(t) && /\b(cambia|pon|activa|usa|regresa|vuelve)\b/.test(t)) {
+    const nuevo = /\b(clasico|antiguo|viejo)\b/.test(t) ? 'clasico' : '2008';
+    toggleTheme(nuevo);
+    const r = nuevo === '2008' ? 'Interfaz de 2008 activada, David.' : 'De vuelta al estilo clásico, David.';
+    chatHistory.push({ role: "user", parts: [{ text: userText }] }, { role: "model", parts: [{ text: r }] });
+    document.getElementById('transcript').innerText = `KITT: "${r}"`;
+    speak(r);
+    return;
+  }
+  return _processWithKitt2008(userText);
+};
