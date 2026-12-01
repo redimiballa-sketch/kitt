@@ -275,6 +275,14 @@ function injectTheme2008Css() {
   body.t2008.minimo { justify-content: center; gap: 18px; }
   body.t2008.minimo #orb-label { display: none; }
   body.t2008.minimo .side-tab { display: none; }
+  #btn-fs { display: none; }
+  body.t2008 #btn-fs {
+    display: flex; align-items: center; justify-content: center; position: fixed; top: 10px; right: 10px; z-index: 30;
+    width: 44px; height: 44px; padding: 0; font-size: 22px; line-height: 1; background: rgba(18,0,0,.7); color: #ff4a3a;
+    border: 1px solid #a01010; border-radius: 0; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  }
+  body.t2008:not(.minimo) #btn-fs { top: auto; bottom: 10px; }
+  body.t2008 #btn-fs:active { background: #ff2a2a; color: #1a0000; }
   body.t2008 .orb-menu:hover rect { stroke: #ff2a2a; }
   body.t2008 .orb-menu:active rect { stroke: #ff2a2a; stroke-width: 4; }
   body.t2008 .dash:not(.closed) .side-panel { animation: slideIn .25s ease-out; }
@@ -347,6 +355,30 @@ function toggleSidePanels() {
   // mientras uses los botones, no se esconden
   document.querySelectorAll('.side-panel').forEach(p => p.addEventListener('click', () => setSidePanels(true)));
   setSidePanels(false);
+})();
+
+// ---------- Botón de pantalla completa (siempre a la vista en el estilo 2008) ----------
+(function addFullscreenButton() {
+  if (document.getElementById('btn-fs')) return;
+  const b = document.createElement('button');
+  b.id = 'btn-fs';
+  b.title = 'Pantalla completa';
+  b.setAttribute('aria-label', 'Pantalla completa');
+  const pintar = () => { b.innerText = document.fullscreenElement ? '✕' : '⛶'; };
+  b.onclick = e => {
+    e.stopPropagation();
+    const el = document.documentElement;
+    if (!document.fullscreenElement) {
+      const pedir = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (pedir) Promise.resolve(pedir.call(el)).catch(() => {});
+      else if (typeof announce === 'function') announce('Este teléfono no permite pantalla completa desde el navegador, David. Puedes agregar KITT a la pantalla de inicio.');
+    } else {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    }
+  };
+  document.addEventListener('fullscreenchange', pintar);
+  pintar();
+  document.body.appendChild(b);
 })();
 
 // Orden de voz: "cambia al estilo clásico / estilo 2008"
