@@ -24,8 +24,18 @@ function buildOrb() {
   wrap.title = 'Tocar para hablar con KITT';
   wrap.onclick = () => { if (typeof toggleConversation === 'function') toggleConversation(); };
   wrap.innerHTML = `
-    <svg viewBox="0 0 320 240" aria-label="Voz de KITT">
+    <svg viewBox="0 0 560 240" aria-label="Voz de KITT">
       <defs>
+        <linearGradient id="orb-metal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f4f6f8"/>
+          <stop offset="45%" stop-color="#d4d8dc"/>
+          <stop offset="55%" stop-color="#bfc4c9"/>
+          <stop offset="100%" stop-color="#e6e9ec"/>
+        </linearGradient>
+        <pattern id="orb-grill" width="7" height="7" patternUnits="userSpaceOnUse">
+          <rect width="7" height="7" fill="#101010"/>
+          <circle cx="3.5" cy="3.5" r="1.6" fill="#2e2e2e"/>
+        </pattern>
         <radialGradient id="orb-esf" cx="38%" cy="30%" r="72%">
           <stop offset="0%" stop-color="#4459b8"/>
           <stop offset="40%" stop-color="#16206a"/>
@@ -43,14 +53,22 @@ function buildOrb() {
         </filter>
         <clipPath id="orb-clip"><circle cx="160" cy="120" r="104"/></clipPath>
       </defs>
-      <circle cx="160" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
-      <circle cx="160" cy="120" r="104" fill="url(#orb-esf)"/>
-      <g clip-path="url(#orb-clip)">
-        <g id="orb-spec" fill="#ff2a1a" filter="url(#orb-glow)"></g>
-        <rect id="orb-line" x="112" y="119" width="150" height="2" fill="#ff2a1a" opacity=".5"/>
-        <circle id="orb-dotc" cx="100" cy="120" r="13" fill="url(#orb-dot)" filter="url(#orb-glow)"/>
-        <ellipse cx="126" cy="60" rx="56" ry="20" fill="#ffffff" opacity=".10"/>
-        <ellipse cx="200" cy="188" rx="40" ry="10" fill="#6a7cff" opacity=".07"/>
+      <g id="orb-housing">
+        <rect x="6" y="6" width="548" height="228" rx="40" fill="#1a1a1a"/>
+        <rect x="12" y="12" width="536" height="216" rx="36" fill="url(#orb-metal)" stroke="#8a9096" stroke-width="2"/>
+        <rect x="52" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
+        <rect x="396" y="58" width="112" height="124" rx="22" fill="url(#orb-grill)" stroke="#5a5f64" stroke-width="2"/>
+      </g>
+      <g transform="translate(120 0)">
+        <circle cx="160" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
+        <circle cx="160" cy="120" r="104" fill="url(#orb-esf)"/>
+        <g clip-path="url(#orb-clip)">
+          <g id="orb-spec" fill="#ff2a1a" filter="url(#orb-glow)"></g>
+          <rect id="orb-line" x="112" y="119" width="150" height="2" fill="#ff2a1a" opacity=".5"/>
+          <circle id="orb-dotc" cx="100" cy="120" r="13" fill="url(#orb-dot)" filter="url(#orb-glow)"/>
+          <ellipse cx="126" cy="60" rx="56" ry="20" fill="#ffffff" opacity=".10"/>
+          <ellipse cx="200" cy="188" rx="40" ry="10" fill="#6a7cff" opacity=".07"/>
+        </g>
       </g>
     </svg>
     <div id="orb-label">VOICE PATTERN</div>`;
@@ -107,7 +125,7 @@ function injectTheme2008Css() {
   body.t2008 #kitt-orb { display: flex; }
   body.t2008 #modulator { display: none !important; }
   body.t2008 .center-panel.map-open #kitt-orb { display: none; }
-  #kitt-orb svg { width: min(340px, 46vw); height: auto; display: block; }
+  #kitt-orb svg { width: min(420px, 42vw); height: auto; display: block; }
   #orb-label { font-size: 12px; letter-spacing: 4px; color: #ff6a60; margin-top: 4px; }
 
   body.t2008 {
@@ -167,7 +185,10 @@ function injectTheme2008Css() {
   body.t2008 .side-tab.right { clip-path: polygon(0 12px, 100% 0, 100% 100%, 0 calc(100% - 12px)); }
   body.t2008 .side-tab:active { background: #ff2a2a; color: #1a0000; }
   body.t2008 .dash.closed .side-panel { display: none; }
-  body.t2008 .dash.closed #kitt-orb svg { width: min(430px, 64vw); }
+  body.t2008 .dash.closed #kitt-orb svg { width: min(760px, calc(100vw - 140px)); }
+  body.t2008.minimo .header, body.t2008.minimo .modes, body.t2008.minimo .controls, body.t2008.minimo #text-input { display: none !important; }
+  body.t2008.minimo { justify-content: center; gap: 18px; }
+  body.t2008.minimo #orb-label { display: none; }
   body.t2008 .dash:not(.closed) .side-panel { animation: slideIn .25s ease-out; }
   @keyframes slideIn { from { opacity: 0; transform: scaleX(.6); } to { opacity: 1; transform: none; } }
   @media (max-width: 600px) {
@@ -176,6 +197,8 @@ function injectTheme2008Css() {
     body.t2008 .header { flex-wrap: wrap; gap: 6px; }
     body.t2008 #gps-info { order: 5; flex-basis: 100%; max-width: none; }
     #kitt-orb svg { width: 50vw; }
+    body.t2008 .dash.closed #kitt-orb svg { width: calc(100vw - 100px); }
+    body.t2008 .side-tab { width: 28px; height: 130px; font-size: 11px; }
   }`;
   document.head.appendChild(st);
 }
@@ -211,6 +234,7 @@ function setSidePanels(abrir) {
   const dash = document.querySelector('.dash');
   if (!dash) return;
   dash.classList.toggle('closed', !abrir);
+  document.body.classList.toggle('minimo', !abrir);   // todo oculto: solo el panel con la esfera
   document.querySelectorAll('.side-tab').forEach(b => {
     const izq = b.classList.contains('left');
     b.innerText = abrir ? (izq ? '◀ CERRAR' : 'CERRAR ▶') : (izq ? 'MENÚ ▶' : '◀ MENÚ');
@@ -228,7 +252,7 @@ function toggleSidePanels() {
   ['left', 'right'].forEach(lado => {
     const b = document.createElement('button');
     b.className = 'side-tab ' + lado;
-    b.title = 'Mostrar / ocultar botones';
+    b.title = 'Mostrar / ocultar los botones';
     b.onclick = toggleSidePanels;
     if (lado === 'left') dash.insertBefore(b, dash.firstChild); else dash.appendChild(b);
   });
