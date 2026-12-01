@@ -65,15 +65,17 @@ function buildOrb() {
           <text x="452" y="125" text-anchor="middle" font-size="15" letter-spacing="4" fill="#7a1a14" opacity=".55" font-family="Courier New, monospace">MENÚ</text>
         </g>
       </g>
+      <circle cx="280" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
+      <circle cx="280" cy="120" r="104" fill="url(#orb-esf)"/>
+      <foreignObject x="176" y="16" width="208" height="208">
+        <canvas id="orb-plasma" width="256" height="256" style="width:208px;height:208px;display:block;border-radius:50%"></canvas>
+      </foreignObject>
       <g transform="translate(120 0)">
-        <circle cx="160" cy="120" r="109" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="2"/>
-        <circle cx="160" cy="120" r="104" fill="url(#orb-esf)"/>
         <g clip-path="url(#orb-clip)">
           <g id="orb-spec" fill="#ff2a1a" filter="url(#orb-glow)"></g>
           <rect id="orb-line" x="112" y="119" width="150" height="2" fill="#ff2a1a" opacity=".5"/>
           <circle id="orb-dotc" cx="100" cy="120" r="13" fill="url(#orb-dot)" filter="url(#orb-glow)"/>
-          <ellipse cx="126" cy="60" rx="56" ry="20" fill="#ffffff" opacity=".10"/>
-          <ellipse cx="200" cy="188" rx="40" ry="10" fill="#6a7cff" opacity=".07"/>
+          <ellipse cx="126" cy="58" rx="56" ry="18" fill="#ffffff" opacity=".08"/>
         </g>
       </g>
     </svg>
@@ -96,6 +98,77 @@ function buildOrb() {
   requestAnimationFrame(animateOrb);
 }
 
+// ---------- Plasma animado dentro de la esfera ----------
+// Rayos eléctricos azules que salen del centro; con la voz brillan más.
+const plasmaRays = Array.from({ length: 18 }, (_, i) => ({
+  a: (i / 18) * Math.PI * 2 + Math.random() * 0.4,
+  v: (Math.random() - 0.5) * 0.012,
+  f: Math.random() * 100,
+  len: 0.85 + Math.random() * 0.15
+}));
+function drawPlasma(amp) {
+  const cv = document.getElementById('orb-plasma');
+  if (!cv || !cv.offsetParent && !cv.getClientRects().length) return;
+  const g = cv.getContext('2d'), W = cv.width, C = W / 2, R = W / 2;
+  g.globalCompositeOperation = 'source-over';
+  const bg = g.createRadialGradient(C, C, 0, C, C, R);
+  bg.addColorStop(0, '#0b2a6e'); bg.addColorStop(0.55, '#06123a'); bg.addColorStop(1, '#010208');
+  g.fillStyle = bg; g.fillRect(0, 0, W, W);
+  g.globalCompositeOperation = 'lighter';
+  const brillo = 0.75 + 0.6 * amp;
+  // red de rayos finos en el borde
+  for (let k = 0; k < 12; k++) {
+    const a0 = k * 0.53 + orbT * 0.05 + Math.sin(orbT * 0.13 + k) * 0.4;
+    g.beginPath();
+    for (let j = 0; j <= 24; j++) {
+      const a = a0 + j * 0.045;
+      const r = R * (0.9 + 0.035 * Math.sin(j * 0.55 + orbT * 0.9 + k * 3) + 0.012 * Math.sin(j * 2.3 - orbT * 1.7));
+      const x = C + Math.cos(a) * r, y = C + Math.sin(a) * r;
+      j ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.strokeStyle = `rgba(60,140,255,${0.12 * brillo})`; g.lineWidth = 5; g.stroke();
+    g.strokeStyle = `rgba(120,190,255,${0.35 * brillo})`; g.lineWidth = 1.2; g.stroke();
+  }
+  // rayos del centro al borde
+  for (const ray of plasmaRays) {
+    ray.a += ray.v + Math.sin(orbT * 0.05 + ray.f) * 0.004;
+    const pts = [];
+    const largo = R * ray.len * (0.92 + 0.08 * Math.sin(orbT * 0.4 + ray.f));
+    for (let i = 0; i <= 28; i++) {
+      const u = i / 28;
+      const off = (Math.sin(u * 9 + orbT * 1.3 + ray.f) * 0.5 + Math.sin(u * 23 - orbT * 2.1 + ray.f * 2) * 0.25) * u * R * 0.11 * (1 + amp * 0.8);
+      const ang = ray.a + Math.sin(u * 3 + ray.f) * 0.15;
+      pts.push([C + Math.cos(ang) * u * largo - Math.sin(ang) * off, C + Math.sin(ang) * u * largo + Math.cos(ang) * off]);
+    }
+    const capas = [[10, 0.035], [4, 0.1], [1, 0.65]];
+    for (const [w, al] of capas) {
+      g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+      g.strokeStyle = `rgba(${w < 2 ? '190,230,255' : '70,150,255'},${al * brillo})`;
+      g.lineWidth = w; g.lineJoin = 'round'; g.stroke();
+    }
+    // una rama pequeña
+    const b = pts[17];
+    g.beginPath(); g.moveTo(b[0], b[1]);
+    const ba = ray.a + 0.6 * Math.sin(ray.f), bl = R * 0.25;
+    g.lineTo(b[0] + Math.cos(ba) * bl * 0.5 + Math.sin(orbT + ray.f) * 4, b[1] + Math.sin(ba) * bl * 0.5);
+    g.lineTo(b[0] + Math.cos(ba) * bl, b[1] + Math.sin(ba) * bl);
+    g.strokeStyle = `rgba(120,190,255,${0.3 * brillo})`; g.lineWidth = 1; g.stroke();
+  }
+  // núcleo brillante
+  const nr = R * (0.4 + 0.08 * Math.sin(orbT * 0.8) + 0.12 * amp);
+  const core = g.createRadialGradient(C, C, 0, C, C, nr);
+  core.addColorStop(0, `rgba(255,255,255,${0.95})`);
+  core.addColorStop(0.25, `rgba(170,220,255,${0.7 * brillo})`);
+  core.addColorStop(0.6, `rgba(60,130,255,${0.25 * brillo})`);
+  core.addColorStop(1, 'rgba(20,60,200,0)');
+  g.fillStyle = core; g.beginPath(); g.arc(C, C, nr, 0, Math.PI * 2); g.fill();
+  // sombra del borde para que parezca esfera
+  g.globalCompositeOperation = 'source-over';
+  const vig = g.createRadialGradient(C, C, R * 0.7, C, C, R);
+  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+  g.fillStyle = vig; g.fillRect(0, 0, W, W);
+}
+
 function animateOrb() {
   requestAnimationFrame(animateOrb);
   if (kittTheme !== '2008') return;
@@ -103,6 +176,7 @@ function animateOrb() {
   // sube rápido, baja más suave (como un vúmetro)
   orbLevel += (orbTarget - orbLevel) * (orbTarget > orbLevel ? 0.5 : 0.18);
   const amp = Math.min(1, orbLevel / 8);
+  drawPlasma(amp);
   const bars = document.querySelectorAll('#orb-spec rect');
   const N = bars.length;
   bars.forEach((r, i) => {
