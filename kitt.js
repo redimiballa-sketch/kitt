@@ -321,6 +321,15 @@ function speak(text) {
   }
   isSpeaking = true;
   document.getElementById('status').innerText = "K.I.T.T. HABLANDO...";
+  if (voiceType === 'local') {
+    // Voz local (Piper): se genera en el aparato, sin límites ni internet
+    speakPiper(text).catch(err => {
+      console.warn("Voz local no disponible, uso la voz del navegador:", err);
+      piperStatus("VOZ LOCAL NO DISPONIBLE");
+      speakBrowser(text);
+    });
+    return;
+  }
   if (voiceType === 'rapida') {
     // En celulares (Android) casi nunca hay voz de hombre en el navegador:
     // en ese caso se usa la voz de Google (VOZ KITT), que sí es masculina
@@ -330,14 +339,25 @@ function speak(text) {
         avisoSinVozHombre = true;
         console.warn("Este aparato no tiene voz de hombre en español: uso la voz de Google.");
       }
-      speakGemini(text).catch(() => speakBrowser(text));
+      speakGemini(text).catch(() => speakFallback(text));
     });
     return;
   }
   speakGemini(text).catch(err => {
-    console.warn("Voz de Gemini no disponible, uso la voz del navegador:", err);
-    speakBrowser(text);
+    console.warn("Voz de Gemini no disponible:", err);
+    speakFallback(text);
   });
+}
+
+// Si la voz de Google falla: usar la voz local (Piper) si ya está lista; si no, la del navegador
+// y empezar a preparar la voz local para la próxima vez
+function speakFallback(text) {
+  if (typeof piperReady !== 'undefined' && piperReady) {
+    speakPiper(text).catch(() => speakBrowser(text));
+    return;
+  }
+  if (typeof loadPiper === 'function') loadPiper().catch(() => {});
+  speakBrowser(text);
 }
 
 // Voz de respaldo (la del navegador)
@@ -581,6 +601,9 @@ async function speakGemini(text) {
       await playBuffer(buf);
     } catch (e) {
       console.warn("Pedazo de voz falló, uso voz del navegador:", e.message);
+      if (typeof piperReady !== 'undefined' && piperReady) {
+        try { await playBuffer(await piperBuffer(pieces[i])); continue; } catch (e2) {}
+      }
       await new Promise(res => speakBrowser(pieces[i], res));
     }
   }
@@ -694,14 +717,16 @@ let voiceType = localStorage.getItem('kitt_voice_type') || 'rapida';
 
 function updateVoiceTypeButton() {
   const b = document.getElementById('btn-voice-type');
-  if (b) b.innerHTML = voiceType === 'rapida' ? 'VOZ<br>RÁPIDA' : 'VOZ<br>KITT';
+  if (b) b.innerHTML = { rapida: 'VOZ<br>RÁPIDA', kitt: 'VOZ<br>KITT', local: 'VOZ<br>LOCAL' }[voiceType] || 'VOZ<br>KITT';
 }
 
+// Ciclo: VOZ RÁPIDA → VOZ KITT (Google) → VOZ LOCAL (Piper, sin límites) → ...
 function toggleVoiceType() {
-  voiceType = voiceType === 'rapida' ? 'kitt' : 'rapida';
+  voiceType = { rapida: 'kitt', kitt: 'local', local: 'rapida' }[voiceType] || 'kitt';
   localStorage.setItem('kitt_voice_type', voiceType);
   updateVoiceTypeButton();
-  document.getElementById('status').innerText = voiceType === 'rapida' ? "VOZ RÁPIDA ACTIVADA" : "VOZ KITT ACTIVADA";
+  document.getElementById('status').innerText = { rapida: "VOZ RÁPIDA ACTIVADA", kitt: "VOZ KITT ACTIVADA", local: "VOZ LOCAL ACTIVADA" }[voiceType];
+  if (voiceType === 'local' && typeof loadPiper === 'function') loadPiper().catch(() => {});
 }
 updateVoiceTypeButton();
 
