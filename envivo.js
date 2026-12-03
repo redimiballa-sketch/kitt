@@ -39,7 +39,8 @@ MEMORIAS GUARDADAS DE DAVID Y EL AUTO:
 
 ${extra}
 
-MODO EN VIVO: aquí NO escribas etiquetas entre corchetes. Para hacer una acción llama a la función "accion" con el mismo tipo y valor que dicen las instrucciones de arriba (por ejemplo tipo RUTA y valor "Riobamba"; para WhatsApp el valor es "Nombre|mensaje"). Para guardar un dato nuevo e importante de David llama a "guardar_memoria".
+MODO EN VIVO: aquí NO escribas etiquetas entre corchetes. Para hacer una acción llama a la función "accion" con el mismo tipo y valor que dicen las instrucciones de arriba (por ejemplo tipo RUTA y valor "Riobamba"; para WhatsApp el valor es "Nombre|mensaje"). Para guardar un dato nuevo e importante de David llama a "guardar_memoria" y dile en pocas palabras que lo anotaste. Si David dice "olvida eso" o que anotaste algo mal, llama a "olvidar_memoria".
+Para noticias, precios, resultados o cualquier dato actual usa la búsqueda de Google antes de responder; si no encuentras el dato, dilo.
 REGLA DE HONESTIDAD: usa solo los datos que aparecen aquí. Si no sabes algo, dilo. NUNCA inventes números.`;
 }
 
@@ -57,9 +58,15 @@ const LIVE_TOOLS = [{
       name: 'guardar_memoria',
       description: 'Guarda un dato nuevo e importante sobre David, sus gustos, planes o el auto.',
       parameters: { type: 'OBJECT', properties: { dato: { type: 'STRING' } }, required: ['dato'] }
+    },
+    {
+      name: 'olvidar_memoria',
+      description: 'Borra la última memoria guardada, cuando David dice "olvida eso" o que algo quedó mal anotado.',
+      parameters: { type: 'OBJECT', properties: {} }
     }
   ]
 }];
+let liveSearch = true;   // búsqueda en Google; si el modelo no la acepta, se quita sola
 
 // ---------- Audio de salida (24 kHz) ----------
 function livePlayChunk(b64) {
@@ -171,6 +178,8 @@ function liveOnMessage(msg) {
       try {
         if (fc.name === 'accion' && typeof handleActions === 'function') {
           handleActions(`[ACCION:${String(fc.args?.tipo || '').toUpperCase()}|${fc.args?.valor || ''}]`);
+        } else if (fc.name === 'olvidar_memoria') {
+          result = typeof olvidarUltimaMemoria === 'function' ? olvidarUltimaMemoria() : 'no disponible';
         } else if (fc.name === 'guardar_memoria' && fc.args?.dato) {
           memories.push(`${new Date().toLocaleDateString()}: ${fc.args.dato}`);
           localStorage.setItem('kitt_memories', JSON.stringify(memories));
@@ -227,7 +236,7 @@ async function liveStart(modelIdx = 0) {
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: typeof KITT_VOICE !== 'undefined' ? KITT_VOICE : 'Charon' } } }
     },
     systemInstruction: { parts: [{ text: liveSystemPrompt() }] },
-    tools: LIVE_TOOLS,
+    tools: liveSearch ? [...LIVE_TOOLS, { googleSearch: {} }] : LIVE_TOOLS,
     inputAudioTranscription: {},
     outputAudioTranscription: {}
   } }));
@@ -239,6 +248,7 @@ async function liveStart(modelIdx = 0) {
     if (!live || live.ws !== ws) return;
     if (!live.ready) {                       // el modelo no aceptó: probar el siguiente
       console.warn(`En vivo con ${model} no abrió:`, ev.code, ev.reason);
+      if (liveSearch && /search|tool/i.test(ev.reason || '')) { liveSearch = false; liveStart(modelIdx); return; }
       if (liveGoodModel === model) { liveGoodModel = null; localStorage.removeItem('kitt_live_model'); }
       liveStart(modelIdx + 1);
       return;

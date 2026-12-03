@@ -14,6 +14,7 @@ function modelosEnOrden() {
   return kittGoodModel ? [kittGoodModel, ...KITT_MODELS.filter(m => m !== kittGoodModel)] : KITT_MODELS;
 }
 
+let kittSearchOK = true;   // búsqueda en Google en el modo normal; si un modelo no la acepta, se quita
 async function geminiFetch(model, body) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${API_KEY}`;
   const enviar = b => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
@@ -28,6 +29,13 @@ async function geminiFetch(model, body) {
     response = await enviar({ ...body, generationConfig: resto });
     data = await response.json();
   }
+  // Si este modelo no acepta la búsqueda en Google, se repite sin ella
+  if (response.status === 400 && body.tools && /search|tool|grounding/i.test(data.error?.message || '')) {
+    kittSearchOK = false;
+    const { tools, ...sinTools } = body;
+    response = await enviar({ ...sinTools, generationConfig: kittFastCfg ? cfg : (({ thinkingConfig, ...r }) => r)(cfg) });
+    data = await response.json();
+  }
   return { response, data };
 }
 
@@ -40,7 +48,8 @@ askGemini = async function (systemPrompt) {
       const { response, data } = await geminiFetch(model, {
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: chatHistory,
-        generationConfig: { maxOutputTokens: 400 }
+        generationConfig: { maxOutputTokens: 400 },
+        ...(kittSearchOK ? { tools: [{ google_search: {} }] } : {})
       });
       if (response.ok && data.candidates) {
         if (kittGoodModel !== model) { kittGoodModel = model; sessionStorage.setItem('kitt_good_model', model); }
