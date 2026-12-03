@@ -60,10 +60,17 @@ function findContact(q) {
 }
 function ultimos(p) { return String(p).replace(/\D/g, '').slice(-4); }
 
-// Para Gemini: solo los nombres (los números no hace falta mandarlos)
+// Para Gemini: solo los contactos que se mencionan en lo que dijo David
+// (mandar cientos de nombres en cada pregunta hace que KITT responda más lento)
+let kittLastUserText = '';
 function contactsInfo() {
   if (!kittContacts.length) return "CONTACTOS DE KITT: ninguno guardado todavía (David puede decir 'guarda el número de Ana: 099...' o tocar CONTACTOS).";
-  return `CONTACTOS DE KITT (${kittContacts.length}): ${kittContacts.map(c => c.name).join(', ')}.`;
+  const palabras = normTxt(kittLastUserText).split(' ').filter(w => w.length >= 3);
+  const vistos = new Set();
+  for (const w of palabras) for (const c of matchContacts(w)) vistos.add(c);
+  const lista = [...vistos].slice(0, 8).map(c => c.name);
+  return `CONTACTOS DE KITT: ${kittContacts.length} guardados.` +
+    (lista.length ? ` Coinciden con lo que dijo David: ${lista.join(', ')}.` : ' Si David nombra a alguien, usa el nombre tal como lo dijo.');
 }
 
 // ---------- WhatsApp ----------
@@ -120,6 +127,7 @@ function contactCommand(text) {
 // Conectar con lo que escucha KITT
 const _processWithKittContactos = processWithKitt;
 processWithKitt = async function (userText) {
+  kittLastUserText = String(userText || '');
   const r = contactCommand(userText);
   if (r) {
     chatHistory.push({ role: "user", parts: [{ text: userText }] }, { role: "model", parts: [{ text: r }] });
