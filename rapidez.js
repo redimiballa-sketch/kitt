@@ -15,28 +15,29 @@ function modelosEnOrden() {
 }
 
 let kittSearchOK = true;   // búsqueda en Google en el modo normal; si un modelo no la acepta, se quita
+let kittLastError = '';
 async function geminiFetch(model, body) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${API_KEY}`;
-  const enviar = b => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
-  let cfg = body.generationConfig || {};
-  if (kittFastCfg) cfg = { ...cfg, thinkingConfig: { thinkingLevel: 'minimal' } };
-  let response = await enviar({ ...body, generationConfig: cfg });
-  let data = await response.json();
-  // Si este modelo no acepta "pensar lo mínimo", se repite sin esa opción
-  if (response.status === 400 && /thinking/i.test(data.error?.message || '')) {
-    kittFastCfg = false;
-    const { thinkingConfig, ...resto } = cfg;
-    response = await enviar({ ...body, generationConfig: resto });
-    data = await response.json();
+  const enviar = async b => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return { response: r, data: await r.json().catch(() => ({})) }; };
+  const base = body.generationConfig || {};
+  const conPensar = kittFastCfg ? { ...base, thinkingConfig: { thinkingLevel: 'minimal' } } : base;
+  const { tools, ...sinTools } = body;
+  // 1) con todo (búsqueda + pensar lo mínimo)
+  let res = await enviar({ ...body, generationConfig: conPensar });
+  // 2) si el pedido no es aceptado (400), sin la búsqueda en Google
+  if (res.response.status === 400 && tools) {
+    const r2 = await enviar({ ...sinTools, generationConfig: conPensar });
+    if (r2.response.ok) { kittSearchOK = false; console.warn('Búsqueda en Google no disponible:', res.data.error?.message); }
+    res = r2;
   }
-  // Si este modelo no acepta la búsqueda en Google, se repite sin ella
-  if (response.status === 400 && body.tools && /search|tool|grounding/i.test(data.error?.message || '')) {
-    kittSearchOK = false;
-    const { tools, ...sinTools } = body;
-    response = await enviar({ ...sinTools, generationConfig: kittFastCfg ? cfg : (({ thinkingConfig, ...r }) => r)(cfg) });
-    data = await response.json();
+  // 3) si aún falla con 400, sin la opción de pensar lo mínimo
+  if (res.response.status === 400 && kittFastCfg) {
+    const r3 = await enviar({ ...sinTools, generationConfig: base });
+    if (r3.response.ok) { kittFastCfg = false; if (tools) kittSearchOK = false; }
+    res = r3;
   }
-  return { response, data };
+  if (!res.response.ok) kittLastError = `${model}: ${res.response.status} ${res.data.error?.message || ''}`.slice(0, 200);
+  return res;
 }
 
 // Reemplaza la consulta normal de KITT
@@ -66,6 +67,8 @@ askGemini = async function (systemPrompt) {
       await new Promise(r => setTimeout(r, 1200 * intento));
     }
   }
+  const el = document.getElementById('kitt-tiempos') || (mostrarTiempos(), document.getElementById('kitt-tiempos'));
+  if (el) el.innerText = '⚠ ' + (kittLastError || lastError?.message || 'sin respuesta');
   throw lastError;
 };
 

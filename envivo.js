@@ -248,7 +248,7 @@ async function liveStart(modelIdx = 0) {
     if (!live || live.ws !== ws) return;
     if (!live.ready) {                       // el modelo no aceptó: probar el siguiente
       console.warn(`En vivo con ${model} no abrió:`, ev.code, ev.reason);
-      if (liveSearch && /search|tool/i.test(ev.reason || '')) { liveSearch = false; liveStart(modelIdx); return; }
+      if (liveSearch) { liveSearch = false; liveStart(modelIdx); return; }   // primero reintenta sin búsqueda en Google
       if (liveGoodModel === model) { liveGoodModel = null; localStorage.removeItem('kitt_live_model'); }
       liveStart(modelIdx + 1);
       return;
